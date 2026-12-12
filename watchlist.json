@@ -1,11 +1,10 @@
 [
   {
     "type": "cinema",
-    "id": "priya-imax-ramayana",
-    "url": "https://www.district.in/movies/pvr-imax-with-laser-priya-vasant-vihar-new-delhi-CD1022246",
-    "movieFilter": "Ramayana",
-    "formatFilter": "IMAX",
+    "id": "miraj-maximum-doomsday",
+    "url": "https://www.district.in/movies/miraj-maximum-metropollis-mall-gurugram-CD7329",
+    "movieFilter": "Avengers: Doomsday",
     "enabled": true,
-    "expiresAt": "2026-11-15"
+    "expiresAt": "2026-12-31"
   }
 ]
