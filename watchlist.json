@@ -4,6 +4,7 @@
     "id": "miraj-maximum-doomsday",
     "url": "https://www.district.in/movies/miraj-maximum-metropollis-mall-gurugram-CD7329",
     "movieFilter": "Avengers: Doomsday",
+    "seatAlerts": "off",
     "enabled": true,
     "expiresAt": "2026-12-31"
   }

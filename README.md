@@ -41,7 +41,22 @@ No database. No server. No UI.
 
 ```text
 .
-├── app.js                         # All application logic (single file)
+├── app.js                         # Entry point (loads .env, runs one check)
+├── assets/fonts/                  # Roboto fonts bundled for the timeline image
+├── src/
+│   ├── run.js                     # Main loop: Telegram clicks, watchers, errors, state, heartbeat
+│   ├── config.js                  # Watchlist loading, watcher ids, active/stopped check
+│   ├── state.js                   # Load/save state.json and commit it to git
+│   ├── util.js, http.js           # Date helpers, HTML escaping, fetch with retry
+│   ├── matching.js                # Fuzzy movie / format matching
+│   ├── format.js                  # Text formatting helpers
+│   ├── telegram.js                # Send messages, Stop button handling
+│   ├── notifications.js           # Alert message builders
+│   ├── errors.js                  # Repeated-failure alerts and recovery
+│   ├── workflow.js                # Triggers the disable-watcher workflow
+│   ├── timeline.js                # Day-timeline PNG (SVG rendered with resvg)
+│   ├── district/                  # district.in page fetching (cinema.js, movie.js)
+│   └── watchers/                  # cinema.js (dates, new shows, seat fill), movie.js (booking open)
 ├── watchlist.json                 # What to monitor (you edit this)
 ├── state.json                     # Persisted state (auto-managed, don't edit)
 ├── .env                           # Local env vars (git-ignored)
