@@ -39,46 +39,5 @@
   },
   "_meta": {
     "lastHeartbeatDate": "2026-12-12"
-  },
-  "miraj-maximum-doomsday": {
-    "movieNotified": true,
-    "shows": {
-      "14025": {
-        "date": "2026-12-17",
-        "time": "10:00 AM",
-        "lang": "English",
-        "status": "G"
-      },
-      "14026": {
-        "date": "2026-12-17",
-        "time": "04:30 PM",
-        "lang": "English",
-        "status": "G"
-      },
-      "14027": {
-        "date": "2026-12-17",
-        "time": "11:00 PM",
-        "lang": "English",
-        "status": "G"
-      },
-      "14028": {
-        "date": "2026-12-17",
-        "time": "01:15 PM",
-        "lang": "Hindi",
-        "status": "G"
-      },
-      "14029": {
-        "date": "2026-12-17",
-        "time": "07:45 PM",
-        "lang": "Hindi",
-        "status": "G"
-      }
-    },
-    "lastMaxDate": "2026-12-17",
-    "dates": [
-      "2026-12-12",
-      "2026-12-13",
-      "2026-12-17"
-    ]
   }
 }
