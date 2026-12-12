@@ -1,14 +1,83 @@
 {
+  "_reference": {
+    "about": "Reference only. The app ignores this block but keeps it when saving. Watcher ids below must match the \"id\" of an entry in watchlist.json. Delete this block any time.",
+    "watchlist.json (per watcher, you edit these)": {
+      "type": "\"cinema\" (default) = watch a cinema page for new dates / shows. \"movie\" = notify once when booking opens on a movie page",
+      "id": "Unique name for the watcher. Optional, derived from the URL if omitted. Used as the key in this file",
+      "url": "district.in cinema page (type cinema) or movie page (type movie)",
+      "movieFilter": "cinema only. Movie name to watch, fuzzy matched (typos ok). Omit to watch every movie at the cinema",
+      "formatFilter": "cinema only. Screen format to keep, e.g. \"IMAX\", \"4DX\", \"3D\". Case-insensitive contains-match. Omit for all formats",
+      "seatAlerts": "cinema + movieFilter only. Alert when a show's fill status gets worse. \"off\" (default) | \"yellow\" (alert at filling fast and almost full) | \"red\" (alert only at almost full)",
+      "errorAlertAfter": "Number of failed runs in a row before an error alert is sent. Default 3. Sent once, then a \"recovered\" message when it works again",
+      "location": "movie type only. { lat, lon, title, subtitle, cityId, cityName, pCityKey, pCityName } used to scope nearby cinemas",
+      "enabled": "true | false. false = ignore this watcher",
+      "expiresAt": "Date like \"2026-12-31\". Watcher is skipped after this. When every watcher is expired or stopped, the cron is disabled if ALLOW_AUTO_DISABLE is true"
+    },
+    "state (per watcher id, written by the app)": {
+      "lastMaxDate": "Latest bookable date seen. A later date triggers a \"new dates\" alert",
+      "dates": "All bookable dates seen at last change",
+      "movieNotified": "true after the first \"movie is now listed\" alert",
+      "shows": "Known shows keyed by session id: { date, time, lang, status }. status is G (green), Y (filling fast) or R (almost full). A session id not listed here triggers a \"New shows\" alert",
+      "stopped": "true when you press \"Stop watching\" in Telegram. The watcher is skipped. Remove this key (or set false) to resume",
+      "stoppedAt": "ISO time of the Stop click",
+      "consecutiveErrors": "Failed runs in a row. Removed on the next successful run",
+      "errorNotified": "true once the error alert was sent. Removed on recovery",
+      "lastError": "Message of the last failure. Removed on recovery",
+      "bookingNotified": "movie type only. true once the booking-open alert was sent"
+    },
+    "_meta": {
+      "lastHeartbeatDate": "Day the last heartbeat was sent (only when HEARTBEAT_ENABLED is true)",
+      "telegramOffset": "Last Telegram update processed, so button clicks are handled once"
+    },
+    "environment (.env locally, secrets and variables in GitHub Actions)": {
+      "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID": "Required. Alerts go to this chat, and Stop clicks are only accepted from it",
+      "HEARTBEAT_ENABLED": "\"true\" sends one heartbeat message per day",
+      "ALLOW_AUTO_DISABLE": "\"true\" lets the app disable the cron when nothing is left to watch",
+      "WORKFLOW_DISPATCH_TOKEN": "Token used to trigger disable-watcher.yml (needed for auto-disable)"
+    }
+  },
   "_meta": {
     "lastHeartbeatDate": "2026-12-12"
   },
   "miraj-maximum-doomsday": {
+    "movieNotified": true,
+    "shows": {
+      "14025": {
+        "date": "2026-12-17",
+        "time": "10:00 AM",
+        "lang": "English",
+        "status": "G"
+      },
+      "14026": {
+        "date": "2026-12-17",
+        "time": "04:30 PM",
+        "lang": "English",
+        "status": "G"
+      },
+      "14027": {
+        "date": "2026-12-17",
+        "time": "11:00 PM",
+        "lang": "English",
+        "status": "G"
+      },
+      "14028": {
+        "date": "2026-12-17",
+        "time": "01:15 PM",
+        "lang": "Hindi",
+        "status": "G"
+      },
+      "14029": {
+        "date": "2026-12-17",
+        "time": "07:45 PM",
+        "lang": "Hindi",
+        "status": "G"
+      }
+    },
     "lastMaxDate": "2026-12-17",
     "dates": [
       "2026-12-12",
       "2026-12-13",
       "2026-12-17"
-    ],
-    "movieNotified": true
+    ]
   }
 }
