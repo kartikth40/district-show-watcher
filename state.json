@@ -1,5 +1,13 @@
 {
   "_meta": {
     "lastHeartbeatDate": "2026-12-12"
+  },
+  "miraj-maximum-doomsday": {
+    "lastMaxDate": "2026-12-17",
+    "dates": [
+      "2026-12-12",
+      "2026-12-13",
+      "2026-12-17"
+    ]
   }
 }
