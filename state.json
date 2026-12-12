@@ -8,6 +8,7 @@
       "movieFilter": "cinema only. Movie name to watch, fuzzy matched (typos ok). Omit to watch every movie at the cinema",
       "formatFilter": "cinema only. Screen format to keep, e.g. \"IMAX\", \"4DX\", \"3D\". Case-insensitive contains-match. Omit for all formats",
       "seatAlerts": "cinema + movieFilter only. Alert when a show's fill status gets worse. \"off\" (default) | \"yellow\" (alert at filling fast and almost full) | \"red\" (alert only at almost full)",
+      "timelineImage": "cinema + movieFilter only. true (default) sends a day-timeline image after each show alert. false = text only",
       "errorAlertAfter": "Number of failed runs in a row before an error alert is sent. Default 3. Sent once, then a \"recovered\" message when it works again",
       "location": "movie type only. { lat, lon, title, subtitle, cityId, cityName, pCityKey, pCityName } used to scope nearby cinemas",
       "enabled": "true | false. false = ignore this watcher",
