@@ -114,7 +114,7 @@ async function fetchWithRetry(url, options = {}, retries = 3) {
   }
 }
 
-async function fetchCinemaData(baseUrl) {
+async function fetchCinemaPage(baseUrl) {
   const res = await fetchWithRetry(baseUrl, {
     headers: {
       'User-Agent':
@@ -141,8 +141,8 @@ async function fetchCinemaData(baseUrl) {
     throw new Error('No serverState found in __NEXT_DATA__')
   }
 
-  // Find the cinema ID key (numeric keys only)
-  const cinemaId = Object.keys(serverState).find((k) => /^\d+$/.test(k))
+  // Key is the cinema ID, or cinema ID + date (e.g. "73292026-12-17") when ?fromdate= is used
+  const cinemaId = Object.keys(serverState).find((k) => /^\d+/.test(k))
   if (!cinemaId) {
     throw new Error('No cinema ID found in serverState')
   }
@@ -156,6 +156,31 @@ async function fetchCinemaData(baseUrl) {
     cinema: cinemaData.meta?.cinema || {},
     cinemaId,
   }
+}
+
+// The SSR page only embeds sessions for one date (the default, or ?fromdate=).
+// Fetch every available date and merge, so movies listed only on later dates are found.
+async function fetchCinemaData(baseUrl) {
+  const first = await fetchCinemaPage(baseUrl)
+  const movies = new Map()
+  const sessions = new Map()
+  const add = (page) => {
+    for (const m of page.movies) movies.set(m.id, m)
+    for (const s of page.sessions) sessions.set(s.sid ?? `${s.mid}-${s.showTime}-${s.scrnFmt}`, s)
+  }
+  add(first)
+
+  const sep = baseUrl.includes('?') ? '&' : '?'
+  for (const date of first.sessionDates) {
+    await sleep(500)
+    try {
+      add(await fetchCinemaPage(`${baseUrl}${sep}fromdate=${date}`))
+    } catch (err) {
+      console.warn(`   ⚠️ Could not fetch sessions for ${date}: ${err.message}`)
+    }
+  }
+
+  return { ...first, movies: [...movies.values()], sessions: [...sessions.values()] }
 }
 
 // --- Movie Page Fetcher (type: "movie") ---
@@ -529,8 +554,17 @@ async function checkForNewDates() {
       const maxDate = dates[dates.length - 1]
       const lastSeen = state[watcherId]?.lastMaxDate
 
+      // One-time alert when the filtered movie first shows up with sessions on any date
+      let movieNotified = state[watcherId]?.movieNotified || false
+      if (item.movieFilter && !movieNotListed && relevantSessions.length > 0 && !movieNotified) {
+        await notifyMovieListed({ ...item, id: watcherId, cinema: cinemaName }, relevantSessions, relevantMovies)
+        movieNotified = true
+        state[watcherId] = { ...(state[watcherId] || { lastMaxDate: maxDate, dates }), movieNotified }
+        stateChanged = true
+      }
+
       if (!lastSeen) {
-        state[watcherId] = { lastMaxDate: maxDate, dates }
+        state[watcherId] = { lastMaxDate: maxDate, dates, movieNotified }
         stateChanged = true
         console.log(`   📌 Initial state saved`)
         continue
@@ -557,7 +591,7 @@ async function checkForNewDates() {
           )
         }
 
-        state[watcherId] = { lastMaxDate: maxDate, dates }
+        state[watcherId] = { lastMaxDate: maxDate, dates, movieNotified }
         stateChanged = true
       } else {
         console.log(`   ⏸ No new dates`)
@@ -604,6 +638,23 @@ async function notify(item, newMaxDate, newDates, sessions, movies) {
       message += `\n📋 Shows today:${sessionInfo}`
     }
   }
+
+  message += `\n🔗 ${item.url}\n\nBook fast 👀`
+
+  await sendTelegram(message)
+}
+
+async function notifyMovieListed(item, sessions, movies) {
+  console.log('   🚨 NOTIFY - movie is now listed')
+
+  const dates = [...new Set(sessions.map((s) => String(s.showTime).split('T')[0]))].sort()
+
+  let message = `🎬 "${item.movieFilter}" is now listed!\n\n` + `📍 ${item.cinema}\n`
+  if (dates.length) message += `📅 Dates: ${dates.map(formatDate).join(', ')}\n`
+  if (item.formatFilter) message += `🎞️ Format filter: ${item.formatFilter}\n`
+
+  const sessionInfo = formatSessionDetails(sessions, movies)
+  if (sessionInfo) message += `\n📋 Shows:${sessionInfo}`
 
   message += `\n🔗 ${item.url}\n\nBook fast 👀`
 
