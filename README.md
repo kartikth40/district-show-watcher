@@ -62,7 +62,7 @@ No database. No server. No UI.
 ├── .env                           # Local env vars (git-ignored)
 ├── package.json                   # Dependencies
 ├── .github/workflows/
-│   ├── district-watcher.yml       # Cron workflow (runs every 30 min)
+│   ├── watcher-cron.yml           # Cron workflow (runs every 30 min, at :07 and :37)
 │   ├── enable-watcher.yml         # Manual: activate cron on main
 │   └── disable-watcher.yml        # Manual/auto: remove cron from main
 └── .kiro/steering/                # AI assistant guidance

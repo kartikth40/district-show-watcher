@@ -22,8 +22,8 @@ jobs:
 
       - name: Remove cron workflow from main
         run: |
-          if [ -f .github/workflows/district-watcher.yml ]; then
-            git rm .github/workflows/district-watcher.yml
+          if [ -f .github/workflows/watcher-cron.yml ]; then
+            git rm .github/workflows/watcher-cron.yml
             git commit -m "chore: disable district watcher cron"
             git push
           else

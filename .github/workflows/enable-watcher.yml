@@ -26,7 +26,7 @@ jobs:
 
       - name: Copy cron workflow into main
         run: |
-          git checkout origin/watcher-enabled -- .github/workflows/district-watcher.yml
-          git add .github/workflows/district-watcher.yml
+          git checkout origin/watcher-enabled -- .github/workflows/watcher-cron.yml
+          git add .github/workflows/watcher-cron.yml
           git commit -m "chore: enable district watcher cron"
           git push
