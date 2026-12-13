@@ -2,7 +2,7 @@ name: District Watcher
 
 on:
   schedule:
-    - cron: '*/30 * * * *'   # every 30 minutes
+    - cron: '7,37 * * * *'   # every 30 minutes, at :07 and :37 (off the busy :00/:30 marks)
   workflow_dispatch:
 
 jobs:
