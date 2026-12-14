@@ -6,12 +6,15 @@ import { fileURLToPath } from 'url'
 import { escHtml } from './util.js'
 import { seatCategories } from './format.js'
 
+// fontFiles, not fontBuffers: with buffers resvg-js takes ~260 ms per instance (vs ~2 ms), which made measuring slow
 const FONT_FILES = ['Roboto-Regular.ttf', 'Roboto-Bold.ttf'].map((f) =>
   fileURLToPath(new URL(`../assets/fonts/${f}`, import.meta.url))
 )
+const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: 'Roboto' }
 
 // Layout
-const W = 1000
+const W = 1000 // layout width
+const OUT_W = 1600 // PNG width
 const MARGIN = 20 // outer margin around day panels
 const PAD_L = 160 // row label column (from the image's left edge)
 const PAD_R = 40
@@ -63,19 +66,61 @@ function dayLabel(dateStr) {
   })
 }
 
-// Rough text width for Roboto, good enough for layout decisions
-const textW = (text, size, bold = false) => String(text).length * size * (bold ? 0.6 : 0.55)
+// Real rendered text width (px) using the bundled font. Roboto digits all share one width, so every digit is
+// measured as "0": "₹1180" and "₹2200" share one cache entry and only a few distinct strings get measured.
+const widthCache = new Map()
+function textW(text, size, bold = false) {
+  const norm = String(text).replace(/[0-9]/g, '0')
+  const key = `${size}|${bold ? 'b' : 'r'}|${norm}`
+  if (!widthCache.has(key)) {
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="80"><text x="0" y="50" font-family="Roboto" ` +
+      `font-size="${size}"${bold ? ' font-weight="bold"' : ''}>${escHtml(norm)}</text></svg>`
+    const box = norm.trim() ? new Resvg(svg, { font: FONT_OPTS }).getBBox() : null
+    widthCache.set(key, box ? box.x + box.width : 0)
+  }
+  return widthCache.get(key)
+}
+
+// Card text sizes and spacing
+const CAT_SIZE = 11.5
+const TIME_SIZE = 16
+const CARD_PAD_L = 14 // after the 4px status strip
+const CARD_PAD_R = 10
+const COL_GAP = 8 // seat name -> price
+const SEATS_GAP = 12 // price -> seats left
+const CARD_GAP = 6 // horizontal gap between cards in the same lane
 
 // Greedy lane packing so overlapping shows in the same row stack instead of covering each other
 function packLanes(blocks) {
   const laneEnds = []
-  for (const b of [...blocks].sort((a, c) => a.start - c.start)) {
-    let lane = laneEnds.findIndex((end) => end <= b.start)
+  for (const b of [...blocks].sort((a, c) => a.bx - c.bx)) {
+    let lane = laneEnds.findIndex((end) => end + CARD_GAP <= b.bx)
     if (lane === -1) lane = laneEnds.length
-    laneEnds[lane] = b.end
+    laneEnds[lane] = b.bx + b.bw
     b.lane = lane
   }
   return laneEnds.length || 1
+}
+
+// Column widths for the seat lines of a set of cards, so name / price / seats never touch
+function measureColumns(linesList) {
+  const cols = { label: 0, price: 0, seats: 0 }
+  for (const lines of linesList) {
+    for (const l of lines) {
+      cols.label = Math.max(cols.label, textW(l.label, CAT_SIZE))
+      cols.price = Math.max(cols.price, textW(l.price, CAT_SIZE))
+      cols.seats = Math.max(cols.seats, textW(l.seats, CAT_SIZE, true))
+    }
+  }
+  return cols
+}
+
+// Narrowest card that fits the show time and all three columns
+function minCardWidth(cols, times) {
+  const seatsBlock = cols.label + (cols.price ? COL_GAP + cols.price : 0) + (cols.seats ? SEATS_GAP + cols.seats : 0)
+  const timeW = Math.max(0, ...times.map((t) => textW(t, TIME_SIZE, true)))
+  return Math.ceil(4 + CARD_PAD_L + Math.max(seatsBlock, timeW) + CARD_PAD_R)
 }
 
 // Seat lines for one card: [{ label, price, seats, status }]
@@ -98,10 +143,11 @@ function cardLines(s) {
   return lines
 }
 
-function renderCard({ s, bx, by, bw, bh, flagged, badge, clipId }) {
+function renderCard({ s, bx, by, bw, bh, cols, flagged, badge, clipId }) {
   const st = statusOf(s.statusColor)
-  const inner = bx + 14
-  const right = bx + bw - 10
+  const inner = bx + 4 + CARD_PAD_L
+  const right = bx + bw - CARD_PAD_R
+  const priceX = inner + cols.label + COL_GAP
   const out = []
 
   out.push(`<clipPath id="${clipId}"><rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="10"/></clipPath>`)
@@ -115,17 +161,16 @@ function renderCard({ s, bx, by, bw, bh, flagged, badge, clipId }) {
   out.push(`<rect x="${bx}" y="${by}" width="4" height="${bh}" fill="${st.color}"/>`)
 
   // Show time
-  out.push(`<text x="${inner}" y="${by + 24}" font-size="16" font-weight="bold" fill="${C.text}">${escHtml(s.showTimeText || '')}</text>`)
+  out.push(`<text x="${inner}" y="${by + 24}" font-size="${TIME_SIZE}" font-weight="bold" fill="${C.text}">${escHtml(s.showTimeText || '')}</text>`)
 
-  // Seat categories: label · price on the left, seats left on the right (coloured by that area's status)
+  // Seat categories in three aligned columns: name | price | seats left (right-aligned, coloured by that area's status)
   cardLines(s).forEach((l, i) => {
     const ly = by + 46 + i * CAT_LINE_H
-    const priceX = inner + Math.max(32, textW(l.label, 11.5) + 6)
-    out.push(`<text x="${inner}" y="${ly}" font-size="11.5" fill="${C.muted}">${escHtml(l.label)}</text>`)
-    if (l.price) out.push(`<text x="${priceX}" y="${ly}" font-size="11.5" fill="${C.text}">${escHtml(l.price)}</text>`)
+    out.push(`<text x="${inner}" y="${ly}" font-size="${CAT_SIZE}" fill="${C.muted}">${escHtml(l.label)}</text>`)
+    if (l.price) out.push(`<text x="${priceX}" y="${ly}" font-size="${CAT_SIZE}" fill="${C.text}">${escHtml(l.price)}</text>`)
     if (l.seats) {
       const color = l.status ? statusOf(l.status).color : C.muted
-      out.push(`<text x="${right}" y="${ly}" font-size="11.5" font-weight="bold" text-anchor="end" fill="${color}">${escHtml(l.seats)}</text>`)
+      out.push(`<text x="${right}" y="${ly}" font-size="${CAT_SIZE}" font-weight="bold" text-anchor="end" fill="${color}">${escHtml(l.seats)}</text>`)
     }
   })
 
@@ -189,10 +234,28 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
   const axisStart = Math.floor(Math.min(...drawn.map((d) => d.start)) / 60) * 60
   let axisEnd = Math.ceil(Math.max(...drawn.map((d) => d.end)) / 60) * 60
   if (axisEnd - axisStart < 180) axisEnd = axisStart + 180
+
+  // Same columns on every card, so cards line up and nothing overlaps
+  for (const d of drawn) d.lines = cardLines(d.s)
+  const cols = measureColumns(drawn.map((d) => d.lines))
+  const minW = minCardWidth(cols, drawn.map((d) => d.s.showTimeText || ''))
+
+  // A late show's card may need room past its end time: add hours until the widest card fits
+  const latestStart = Math.max(...drawn.map((d) => d.start))
+  while (PAD_L + ((latestStart - axisStart) / (axisEnd - axisStart)) * CHART_W + minW > PAD_L + CHART_W) axisEnd += 60
   const x = (m) => PAD_L + ((m - axisStart) / (axisEnd - axisStart)) * CHART_W
 
+  // Label every N hours (1, 2, 3, 4 or 6) so labels never run into each other; gridlines stay hourly
+  const hourPx = (60 / (axisEnd - axisStart)) * CHART_W
+  const labelW = textW('12 PM', 10.5) + 10
+  const labelStep = [1, 2, 3, 4, 6].find((n) => n * hourPx >= labelW) || 6
+  for (const d of drawn) {
+    d.bx = x(d.start)
+    d.bw = Math.max(x(d.end) - d.bx - CARD_GAP, minW)
+  }
+
   // Same card height everywhere: time + one line per seat category + occupancy bar
-  const maxLines = Math.max(...drawn.map((d) => cardLines(d.s).length))
+  const maxLines = Math.max(...drawn.map((d) => d.lines.length))
   const cardH = 36 + maxLines * CAT_LINE_H + 12
 
   const body = []
@@ -244,7 +307,7 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
     const gridBottom = panelTop + panelH - 12
     for (let m = axisStart; m <= axisEnd; m += 60) {
       const gx = x(m)
-      body.push(`<text x="${gx}" y="${axisY + 10}" font-size="10.5" text-anchor="middle" fill="${C.faint}">${hourLabel(m)}</text>`)
+      if (((m - axisStart) / 60) % labelStep === 0) body.push(`<text x="${gx}" y="${axisY + 10}" font-size="10.5" text-anchor="middle" fill="${C.faint}">${hourLabel(m)}</text>`)
       body.push(`<line x1="${gx}" y1="${gridTop}" x2="${gx}" y2="${gridBottom}" stroke="${C.grid}" stroke-width="1" stroke-dasharray="2 5"/>`)
     }
 
@@ -256,16 +319,15 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
       if (row.fmt) body.push(`<text x="${MARGIN + 20}" y="${ry + LANE_GAP + 40}" font-size="10.5" letter-spacing="0.4" fill="${C.faint}">${escHtml(row.fmt)}</text>`)
 
       for (const b of row.blocks) {
-        const bx = x(b.start)
-        const bw = Math.max(x(b.end) - bx - 4, 96)
         const by = ry + LANE_GAP + b.lane * (cardH + LANE_GAP)
         cards.push(
           renderCard({
             s: b.s,
-            bx,
+            bx: b.bx,
             by,
-            bw,
+            bw: b.bw,
             bh: cardH,
+            cols,
             flagged: highlightIds.has(String(b.s.sid)),
             badge: highlightLabel,
             clipId: `c${clip++}`,
@@ -297,14 +359,14 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
   const H = y + 30
 
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Roboto">` +
+    // Output is OUT_W px wide: the SVG size scales the W-wide layout 
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${Math.round((H * OUT_W) / W)}" viewBox="0 0 ${W} ${H}" font-family="Roboto">` +
     `<rect width="${W}" height="${H}" fill="${C.bg}"/>` +
     body.join('') +
     `</svg>`
 
   const resvg = new Resvg(svg, {
-    font: { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: 'Roboto' },
-    fitTo: { mode: 'width', value: 1600 },
+    font: FONT_OPTS,
   })
   return resvg.render().asPng()
 }
