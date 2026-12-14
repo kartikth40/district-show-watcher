@@ -1,5 +1,4 @@
 import fs from 'fs'
-import crypto from 'crypto'
 import { isExpired } from './util.js'
 
 const WATCHLIST_FILE = './watchlist.json'
@@ -16,11 +15,6 @@ export function deriveIdFromUrl(url) {
 
 export function watcherIdOf(item) {
   return item.id || deriveIdFromUrl(item.url)
-}
-
-export function watcherKey(id) {
-  // Short, stable key for Telegram callback_data (64 byte limit)
-  return crypto.createHash('sha1').update(id).digest('hex').slice(0, 12)
 }
 
 export function isActive(item, state) {

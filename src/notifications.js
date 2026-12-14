@@ -31,7 +31,7 @@ export async function notify(item, newMaxDate, newDates, sessions, movies) {
 }
 
 // Sends a compact, mobile-friendly alert grouped by date -> movie/format -> language.
-// Commands (/now, /stop, ...) replace the old per-message Stop button; see src/commands.js.
+// Commands (/now, /status, ...) replace the old per-message Stop button; see src/commands.js.
 // After the text, a day-timeline image is sent (unless item.timelineImage === false). It draws all of the
 // movie's shows (opts.allSessions) and outlines the ones this alert is about with opts.highlightLabel.
 export async function notifyShows(item, sessions, movies, heading, opts = {}) {
@@ -88,7 +88,7 @@ export async function notifyShows(item, sessions, movies, heading, opts = {}) {
   }
 
   message += `\n<a href="${escHtml(item.url)}">Book now 👀</a>`
-  message += `\n<i>/now all shows · /stop pause</i>`
+  message += `\n<i>/now for all shows</i>`
 
   await sendTelegram(message, {
     parse_mode: 'HTML',

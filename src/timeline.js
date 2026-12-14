@@ -16,12 +16,12 @@ const FONT_FILES = ['PlusJakartaSans-Bold.ttf', 'Inter-Regular.ttf', 'Inter-Medi
 const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: BODY }
 
 // ---------- Layout ----------
-const W = 1000 // layout width (SVG units)
-const OUT_W = 1600 // PNG width
+const BASE_CHART_W = 790 // narrowest time axis (SVG units); widened so every card fits its exact runtime
+const MAX_CHART_W = 3000 // safety cap for very short shows over a very long day
+const OUT_MAX = 2560 // longest PNG side: Telegram resizes photos to at most 2560 px, so this is the most detail it keeps
 const MARGIN = 20 // outer margin around day panels
 const PAD_L = 170 // row label column
 const PAD_R = 40
-const CHART_W = W - PAD_L - PAD_R
 const MAX_DAYS = 3
 const DEFAULT_DURATION = 150 // minutes, when the movie has no duration
 
@@ -34,7 +34,6 @@ const CAT_ROW_H = 29 // name/price line + capacity bar
 const CATS_PAD = 10 // space above and below the seat rows
 const FOOT_H = 26
 const BAR_H = 5
-const CARD_GAP = 8 // horizontal gap between cards in a lane
 const LANE_GAP = 18 // vertical gap between lanes (room for the NEW tag)
 const LOW_SEATS = 10 // show "N left" when a section has this few seats
 
@@ -111,11 +110,11 @@ function textW(text, size, weight = 400, family = BODY) {
 
 const pct = (sold, total) => (total > 0 ? Math.min(1, Math.max(0, sold / total)) : 0)
 
-// Greedy lane packing by on-screen extent, so cards wider than their duration never overlap
+// Greedy lane packing: shows that overlap in time go to separate lanes; back-to-back shows share one
 function packLanes(blocks) {
   const laneEnds = []
   for (const b of [...blocks].sort((a, c) => a.bx - c.bx)) {
-    let lane = laneEnds.findIndex((end) => end + CARD_GAP <= b.bx)
+    let lane = laneEnds.findIndex((end) => end <= b.bx + 0.01)
     if (lane === -1) lane = laneEnds.length
     laneEnds[lane] = b.bx + b.bw
     b.lane = lane
@@ -255,20 +254,23 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
   const cardHeight = (blocks) => HEAD_H + CATS_PAD * 2 + Math.max(...blocks.map((d) => d.lines.length)) * CAT_ROW_H - 6 + FOOT_H
   const minW = minCardWidth(drawn)
 
-  // Shared time axis, whole hours; extended until the latest card fits inside the chart
+  // Shared time axis in whole hours. Each card spans exactly start -> start + runtime, so the axis is made wide
+  // enough that the shortest show still fits its card content (the image gets wider, cards never stretch).
   const axisStart = Math.floor(Math.min(...drawn.map((d) => d.start)) / 60) * 60
   let axisEnd = Math.ceil(Math.max(...drawn.map((d) => d.end)) / 60) * 60
   if (axisEnd - axisStart < 180) axisEnd = axisStart + 180
-  const latestStart = Math.max(...drawn.map((d) => d.start))
-  while (PAD_L + ((latestStart - axisStart) / (axisEnd - axisStart)) * CHART_W + minW > PAD_L + CHART_W) axisEnd += 60
-  const x = (m) => PAD_L + ((m - axisStart) / (axisEnd - axisStart)) * CHART_W
+  const span = axisEnd - axisStart
+  const shortest = Math.min(...drawn.map((d) => d.end - d.start))
+  const CHART_W = Math.min(MAX_CHART_W, Math.max(BASE_CHART_W, Math.ceil((minW * span) / shortest)))
+  const W = PAD_L + CHART_W + PAD_R
+  const x = (m) => PAD_L + ((m - axisStart) / span) * CHART_W
   for (const d of drawn) {
     d.bx = x(d.start)
-    d.bw = Math.max(x(d.end) - d.bx - CARD_GAP, minW)
+    d.bw = x(d.end) - d.bx
   }
 
   // Hour labels every N hours so they never collide; gridlines stay hourly
-  const hourPx = (60 / (axisEnd - axisStart)) * CHART_W
+  const hourPx = (60 / span) * CHART_W
   const labelStep = [1, 2, 3, 4, 6].find((n) => n * hourPx >= textW('12 PM', 10.5) + 12) || 6
 
   const body = []
@@ -328,6 +330,10 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
       if (labelled) body.push(`<text x="${gx}" y="${axisY + 8}" font-size="10.5" text-anchor="middle" fill="${C.faint}">${hourLabel(m)}</text>`)
       body.push(`<line x1="${gx}" y1="${gridTop - (labelled ? 8 : 6)}" x2="${gx}" y2="${gridTop - 4}" stroke="${labelled ? C.faint : C.divider}" stroke-width="1"/>`)
       body.push(`<line x1="${gx}" y1="${gridTop}" x2="${gx}" y2="${gridBottom}" stroke="${C.grid}" stroke-width="1" stroke-dasharray="1 5"/>`)
+      if (hourPx >= 60 && m < axisEnd) {
+        const hx = x(m + 30)
+        body.push(`<line x1="${hx}" y1="${gridTop - 6}" x2="${hx}" y2="${gridTop - 4}" stroke="${C.divider}" stroke-width="1"/>`)
+      }
     }
 
     // Rows and cards
@@ -379,8 +385,8 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
   const H = y + 30
 
   const svg =
-    // Output is OUT_W px wide: the SVG size scales the W-wide layout
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${Math.round((H * OUT_W) / W)}" viewBox="0 0 ${W} ${H}" font-family="${BODY}">` +
+    // Rendered so the longest side is OUT_MAX px (the SVG size scales the layout; viewBox keeps layout units)
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round((W * OUT_MAX) / Math.max(W, H))}" height="${Math.round((H * OUT_MAX) / Math.max(W, H))}" viewBox="0 0 ${W} ${H}" font-family="${BODY}">` +
     `<defs>` +
     `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.bgTop}"/><stop offset="1" stop-color="${C.bgBottom}"/></linearGradient>` +
     `<linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.cardTop}"/><stop offset="1" stop-color="${C.cardBottom}"/></linearGradient>` +

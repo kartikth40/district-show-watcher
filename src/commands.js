@@ -1,6 +1,5 @@
-// Telegram bot commands. There is no server: each run reads pending updates with getUpdates and handles them.
-// On Android, scripts/termux-run.sh checks for pending updates every few minutes and starts a run only when
-// there is a command (or a scheduled check is due), so replies come within minutes.
+// Telegram bot commands. There is no server: each run reads pending updates with getUpdates and handles them
+// before the check, so a command is answered at the next scheduled run (the MacroDroid interval on Android).
 //
 // Only messages from TELEGRAM_CHAT_ID are accepted. No command passes user text to a shell.
 import fs from 'fs'
@@ -8,7 +7,7 @@ import os from 'os'
 import path from 'path'
 import { execSync } from 'child_process'
 import { telegramApi, sendTelegram, sendTelegramPhoto } from './telegram.js'
-import { watcherIdOf, watcherKey } from './config.js'
+import { watcherIdOf } from './config.js'
 import { escHtml, isExpired } from './util.js'
 import { fetchCinemaData } from './district/cinema.js'
 import { fetchMoviePage } from './district/movie.js'
@@ -16,28 +15,18 @@ import { filterShows } from './watchers/cinema.js'
 import { renderTimeline } from './timeline.js'
 import { formatDate } from './format.js'
 
-const PAUSE_FILE = './.paused' // presence = all watching paused (read by scripts/termux-run.sh too)
 const LOG_FILE = './logs/watcher.log'
-const LAST_CHECK_FILE = './logs/.last-check' // touched by scripts/termux-run.sh before each scheduled check
-const COMMANDS_VERSION = 1 // bump when COMMANDS changes so the Telegram "/" menu is refreshed
+const LAST_CHECK_FILE = './logs/.last-check' // touched by scripts/termux-run.sh before each run
+const COMMANDS_VERSION = 2 // bump when COMMANDS changes so the Telegram "/" menu is refreshed
 
 export const COMMANDS = [
   ['now', 'Live shows for every watcher (add a day, e.g. /now 18)'],
-  ['check', 'Run a full check now'],
+  ['check', 'Report this run\'s check result, even when nothing is new'],
   ['status', 'Watchers, last check, code version'],
-  ['stop', 'Pause all watching (/stop <id> for one watcher)'],
-  ['start', 'Resume all watching (/start <id> for one watcher)'],
   ['log', 'Last lines of the run log (e.g. /log 50)'],
   ['update', 'Pull the latest code on the phone'],
   ['help', 'List commands'],
 ]
-
-export const isPaused = () => fs.existsSync(PAUSE_FILE)
-
-function setPaused(on) {
-  if (on) fs.writeFileSync(PAUSE_FILE, `${new Date().toISOString()}\n`)
-  else fs.rmSync(PAUSE_FILE, { force: true })
-}
 
 const reply = (text) => sendTelegram(text, { parse_mode: 'HTML', disable_web_page_preview: true })
 
@@ -78,7 +67,7 @@ function watcherState(item, state) {
 
 async function cmdHelp() {
   const lines = COMMANDS.map(([c, d]) => `/${c} · ${escHtml(d)}`)
-  await reply(`<b>Commands</b>\n${lines.join('\n')}`)
+  await reply(`<b>Commands</b>\n${lines.join('\n')}\n\n<i>Answered at the next scheduled run. Pause or resume with the MacroDroid macro.</i>`)
 }
 
 async function cmdStatus({ watchlist, state }) {
@@ -97,51 +86,14 @@ async function cmdStatus({ watchlist, state }) {
   })
 
   await reply(
-    `<b>District watcher</b> · ${isPaused() ? '⏸ paused' : '▶️ running'}\n` +
-      `Host: ${escHtml(host())}\nLast scheduled check: ${last}\nCode: ${version}\n\n` +
+    `<b>District watcher</b>\n` +
+      `Host: ${escHtml(host())}\nLast run: ${last}\nCode: ${version}\n\n` +
       rows.join('\n')
   )
 }
 
-async function cmdStop({ watchlist, state, arg }) {
-  if (arg) {
-    const item = findWatcher(watchlist, arg)
-    if (!item) return reply(`No watcher matches “${escHtml(arg)}”. See /status.`)
-    const id = watcherIdOf(item)
-    state[id] = { ...(state[id] || {}), stopped: true, stoppedAt: new Date().toISOString() }
-    return reply(`🛑 Stopped <b>${escHtml(id)}</b>. /start ${escHtml(id)} to resume it.`)
-  }
-  setPaused(true)
-  await reply('⏸ <b>Paused all watching.</b>\nScheduled checks now exit straight away. Commands still work. /start to resume.')
-}
-
-async function cmdStart({ watchlist, state, arg }) {
-  if (arg) {
-    const item = findWatcher(watchlist, arg)
-    if (!item) return reply(`No watcher matches “${escHtml(arg)}”. See /status.`)
-    const id = watcherIdOf(item)
-    if (state[id]) {
-      delete state[id].stopped
-      delete state[id].stoppedAt
-    }
-    return reply(`▶️ Resumed <b>${escHtml(id)}</b>.${isPaused() ? ' Everything is still paused: /start to resume all.' : ''}`)
-  }
-  setPaused(false)
-  const resumed = []
-  for (const w of watchlist) {
-    const ws = state[watcherIdOf(w)]
-    if (ws?.stopped) {
-      delete ws.stopped
-      delete ws.stoppedAt
-      resumed.push(watcherIdOf(w))
-    }
-  }
-  await reply(`▶️ <b>Watching resumed.</b>${resumed.length ? `\nAlso resumed: ${resumed.map(escHtml).join(', ')}` : ''}\nNext scheduled check runs within the interval, or send /check.`)
-}
-
 async function cmdCheck(ctx) {
-  ctx.result.forceCheck = true
-  await reply('🔍 Checking now…')
+  ctx.result.forceCheck = true // run.js replies "nothing new" after the check if no alert went out
 }
 
 async function cmdLog({ arg }) {
@@ -230,18 +182,13 @@ async function cmdNow({ watchlist, state, arg }) {
   }
 }
 
-const HANDLERS = { help: cmdHelp, status: cmdStatus, stop: cmdStop, start: cmdStart, check: cmdCheck, log: cmdLog, update: cmdUpdate, now: cmdNow }
+const HANDLERS = { help: cmdHelp, status: cmdStatus, check: cmdCheck, log: cmdLog, update: cmdUpdate, now: cmdNow }
 
-// Old alerts still carry a "Stop watching" button; keep honouring clicks on it
-async function handleStopButton(cb, watchlist, state, chatId) {
-  if (!cb.data?.startsWith('stop:') || String(cb.message?.chat?.id) !== chatId) return
-  const item = watchlist.find((w) => watcherKey(watcherIdOf(w)) === cb.data.slice(5))
-  if (!item) return telegramApi('answerCallbackQuery', { callback_query_id: cb.id, text: 'Unknown watcher' })
-  const id = watcherIdOf(item)
-  state[id] = { ...(state[id] || {}), stopped: true, stoppedAt: new Date().toISOString() }
-  await telegramApi('answerCallbackQuery', { callback_query_id: cb.id, text: `Stopped watching ${id}` })
+// Old alerts still carry a "Stop watching" button: answer the click (so the spinner ends) and remove the button
+async function retireStopButton(cb, chatId) {
+  if (String(cb.message?.chat?.id) !== chatId) return
+  await telegramApi('answerCallbackQuery', { callback_query_id: cb.id, text: 'This button is retired. Pause with the MacroDroid macro.', show_alert: true })
   await telegramApi('editMessageReplyMarkup', { chat_id: cb.message.chat.id, message_id: cb.message.message_id, reply_markup: { inline_keyboard: [] } })
-  await reply(`🛑 Stopped <b>${escHtml(id)}</b>. /start ${escHtml(id)} to resume it.`)
 }
 
 // Keeps the Telegram "/" command menu in sync with COMMANDS
@@ -276,7 +223,7 @@ export async function processTelegramUpdates(watchlist, state) {
     result.changed = true
 
     try {
-      if (update.callback_query) await handleStopButton(update.callback_query, watchlist, state, chatId)
+      if (update.callback_query) await retireStopButton(update.callback_query, chatId)
 
       const msg = update.message
       if (!msg?.text || String(msg.chat?.id) !== chatId) continue
@@ -293,7 +240,7 @@ export async function processTelegramUpdates(watchlist, state) {
     }
   }
 
-  // Confirm handled updates now, so the phone's quick "any commands?" check doesn't see them again
+  // Confirm handled updates now, so a crash later in this run can't make them run twice
   await telegramApi('getUpdates', { offset: state._meta.telegramOffset, limit: 1, timeout: 0 })
   return result
 }

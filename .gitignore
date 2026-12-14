@@ -7,4 +7,3 @@
 *.log
 
 /state.local.json
-/.paused

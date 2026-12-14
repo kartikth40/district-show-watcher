@@ -1,11 +1,11 @@
 # Run the watcher on Android (Termux + MacroDroid)
 
 GitHub's servers get HTTP 403 from district.in, so the watcher runs on your phone instead.
-MacroDroid starts the run script every 5 minutes. Each start sends one tiny request (~1 KB) asking Telegram for new
-commands; Node only starts when a command is waiting or the 30-minute check is due. Commands reply within ~5 minutes.
+MacroDroid starts one run at its own interval (e.g. every 30 minutes). Each run first answers any Telegram commands
+sent since the last run, then checks for new shows, so a command is answered at the next run.
 
-Per check: about 6 page downloads of ~26 KB each (~160 KB), a few seconds of CPU.
-Per day: ~8 MB for 48 checks, plus ~0.3 MB for the 5-minute command polls. Fewer if you limit the hours (step 7).
+Per run: about 6 page downloads of ~26 KB each (~160 KB), a few seconds of CPU.
+Per day at 48 runs: ~8 MB of data. Fewer if you limit the hours (step 7).
 
 ---
 
@@ -82,8 +82,8 @@ Test it: `~/.termux/tasker/district-watcher.sh && tail -n 20 logs/watcher.log`
 
 ## 7. Create the MacroDroid macro
 
-1. **Add macro → Trigger → Date/Time → Regular interval → 5 minutes** (Use reference start time: 00:00, Use alarm: on).
-   The script itself decides when the 30-minute check is due; add `CHECK_EVERY_MIN=20` to `.env` to change it.
+1. **Add macro → Trigger → Date/Time → Regular interval → 30 minutes** (Use reference start time: 00:00, Use alarm: on).
+   This interval is also how quickly Telegram commands get answered.
 2. **Action → Plugins (Tasker/Locale) → Termux:Tasker**, then tap the config/edit button:
    - **Executable:** `district-watcher.sh`
    - Leave **"Execute in a terminal session"** off, so it runs in the background.
@@ -104,19 +104,19 @@ places compete for the same Telegram commands.
 | See what happened | `tail -n 40 ~/district-watcher/logs/watcher.log` |
 | Change what's watched | Edit `watchlist.json` on GitHub, then send **/update** |
 | Get code updates | Send **/update** (runs `git pull`, reinstalls dependencies and the run script when they changed) |
-| Pause / resume | Send **/stop** / **/start**. While paused, each trigger exits after the tiny command check |
+| Pause / resume | Turn the macro off / on in MacroDroid |
 
 ## Telegram commands
 
 The commands appear in the bot's "/" menu. Only messages from `TELEGRAM_CHAT_ID` are accepted.
+They are answered at the next run, so the reply can take up to one MacroDroid interval.
 
 | Command | What it does |
 |---|---|
 | `/now` | Fetches live shows right now and sends the timeline image (all shows, not just new ones) |
 | `/now 18` | Same, for the 18th only |
-| `/check` | Runs a full check now (even while paused); says "nothing new" if no alert went out |
-| `/status` | Watchers, paused or running, last scheduled check, code version |
-| `/stop`, `/start` | Pause or resume all watching. `/stop <id>` / `/start <id>` for one watcher (partial id is fine) |
+| `/check` | Makes the next run reply "nothing new" when its check finds nothing (normally it stays silent) |
+| `/status` | Watchers, last run, code version |
 | `/log`, `/log 50` | Last lines of `logs/watcher.log` |
 | `/update` | `git pull` on the phone; reinstalls dependencies and the run script if they changed |
 | `/help` | List commands |

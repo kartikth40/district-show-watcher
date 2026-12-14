@@ -1,6 +1,6 @@
 import { isActive, loadWatchlist, watcherIdOf } from './config.js'
 import { loadState, saveState, commitStateIfChanged } from './state.js'
-import { isPaused, processTelegramUpdates } from './commands.js'
+import { processTelegramUpdates } from './commands.js'
 import { sendTelegram, sentCount } from './telegram.js'
 import { markError, markHealthy } from './errors.js'
 import { notifyAllExpired, sendHeartbeat } from './notifications.js'
@@ -20,7 +20,7 @@ export async function checkForNewDates() {
   const state = loadState()
   let stateChanged = false
 
-  // Telegram commands first, so /stop, /start and /check take effect in this run
+  // Telegram commands first (answered once per run, before the check)
   let cmd = { changed: false, forceCheck: false }
   try {
     cmd = await processTelegramUpdates(watchlist, state)
@@ -29,17 +29,6 @@ export async function checkForNewDates() {
     console.error(`❌ Telegram update check failed: ${err.message}`)
   }
 
-  // --commands-only: the phone's quick check started this run just for a command (no check due yet).
-  // Paused (/stop): skip watching. /check overrides both.
-  const commandsOnly = process.argv.includes('--commands-only')
-  if (!cmd.forceCheck && (commandsOnly || isPaused())) {
-    console.log(isPaused() ? '⏸ Paused (send /start to resume)' : '💬 Commands only, no check due')
-    if (stateChanged) {
-      saveState(state)
-      commitStateIfChanged()
-    }
-    return
-  }
   const sentBefore = sentCount
 
   const activeWatchers = watchlist.filter((item) => isActive(item, state))
