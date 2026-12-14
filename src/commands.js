@@ -6,13 +6,13 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execSync } from 'child_process'
-import { telegramApi, sendTelegram, sendTelegramPhoto } from './telegram.js'
+import { telegramApi, sendTelegram, sendTelegramPhotos } from './telegram.js'
 import { watcherIdOf } from './config.js'
 import { escHtml, isExpired } from './util.js'
 import { fetchCinemaData } from './district/cinema.js'
 import { fetchMoviePage } from './district/movie.js'
 import { filterShows } from './watchers/cinema.js'
-import { renderTimeline } from './timeline.js'
+import { renderTimelines } from './timeline.js'
 import { formatDate } from './format.js'
 import { STATE_FILE } from './state.js'
 
@@ -193,11 +193,9 @@ async function cmdNow({ watchlist, state, arg }) {
     }
 
     const dates = [...new Set(sessions.map((s) => s.showDate))].sort()
-    const hidden = dates.length > 3 ? `\n+${dates.length - 3} more days: send /now &lt;day&gt;, e.g. /now ${Number(dates[3].slice(8, 10))}` : ''
-    const caption = `📋 <b>Live shows</b> · ${escHtml(cinema)}\n${sessions.length} shows · ${escHtml(dates.map(formatDate).join(', '))}${hidden}\n<a href="${escHtml(item.url)}">Book</a>`
-    const png = renderTimeline({ title: item.movieFilter || 'All movies', cinema, sessions, movies: data.movies.length ? data.movies : relevantMovies })
-    if (png) await sendTelegramPhoto(png, caption, { parse_mode: 'HTML' })
-    else await reply(caption)
+    const caption = `📋 <b>Live shows</b> · ${escHtml(cinema)}\n${sessions.length} shows · ${escHtml(dates.map(formatDate).join(', '))}\n<a href="${escHtml(item.url)}">Book</a>`
+    const pngs = renderTimelines({ title: item.movieFilter || 'All movies', cinema, sessions, movies: data.movies.length ? data.movies : relevantMovies })
+    if (!(await sendTelegramPhotos(pngs, caption, { parse_mode: 'HTML' }))) await reply(caption)
   }
 }
 

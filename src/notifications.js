@@ -1,5 +1,5 @@
-import { sendTelegram, sendTelegramPhoto } from './telegram.js'
-import { renderTimeline } from './timeline.js'
+import { sendTelegram, sendTelegramPhotos } from './telegram.js'
+import { renderTimelines } from './timeline.js'
 import { escHtml } from './util.js'
 import { formatDate, formatDateRange, formatPriceRange, formatSessionDetails, seatCategories } from './format.js'
 
@@ -100,7 +100,7 @@ export async function notifyShows(item, sessions, movies, heading, opts = {}) {
 
 async function sendTimelineImage(item, sessions, movies, { allSessions, highlightLabel = 'NEW' } = {}) {
   try {
-    const png = renderTimeline({
+    const pngs = renderTimelines({
       title: item.movieFilter || movies[0]?.name || 'Shows',
       cinema: item.cinema,
       sessions: allSessions || sessions,
@@ -108,7 +108,7 @@ async function sendTimelineImage(item, sessions, movies, { allSessions, highligh
       highlightIds: new Set(sessions.map((s) => String(s.sid))),
       highlightLabel,
     })
-    if (png) await sendTelegramPhoto(png)
+    await sendTelegramPhotos(pngs)
   } catch (err) {
     // The text alert already went out; never fail the run over the image
     console.error(`   ⚠️ Timeline image failed: ${err.message}`)
