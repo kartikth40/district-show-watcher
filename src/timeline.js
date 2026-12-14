@@ -1,8 +1,8 @@
-// Renders calendar-style timeline PNGs (like Google Calendar's day view): one column per day, time running
-// down the left, one card per show spanning exactly start -> start + runtime. Shows that overlap in time sit
-// side by side within their day. Every image has 3 day columns; a short last page is filled with the following
-// days (shown as "No shows"). Card size, time axis and column width are shared by all images, so they match.
-// Each card: header (time, end time, language), seat rows (name, price, capacity bar), footer (hall fill).
+// Renders calendar-style timeline PNGs (like Google Calendar's day view): one image per day, one column per
+// language + format, time running down the left, one card per show spanning exactly start -> start + runtime.
+// Shows that overlap in time sit side by side within their column. Card size and the time axis are shared by
+// all images of one render, so an album keeps the same scale; each image is as wide as its columns need.
+// Each card: header (time, end time), seat rows (name, price, capacity bar), footer (hall fill).
 // Built as SVG and rasterised with resvg using the bundled fonts (see assets/fonts/README.md), so it looks the
 // same locally, on GitHub Actions and on Android.
 import { Resvg } from '@resvg/resvg-js'
@@ -19,13 +19,14 @@ const FONT_FILES = ['PlusJakartaSans-Bold.ttf', 'Inter-Regular.ttf', 'Inter-Medi
 const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: BODY }
 
 // ---------- Layout (SVG units) ----------
-const DAYS_PER_IMAGE = 3
 const OUT_MAX = 2560 // longest PNG side: Telegram resizes photos to at most 2560 px, so this is the most detail it keeps
 const MARGIN = 16
 const HEADER_H = 74 // title + cinema
-const DAY_HEAD_H = 56 // date chip + weekday per column
+const DAY_HEAD_H = 50 // date chip + weekday
+const COL_HEAD_H = 40 // language + format per column
+const MIN_W = 300 // narrowest image, so the title and legend fit
 const GUTTER = 50 // hour labels on the left
-const COL_PAD = 5 // space inside a day column around its cards
+const COL_PAD = 5 // space inside a column around its cards
 const LANE_GAP = 4 // between side-by-side cards
 const BASE_PPM = 0.9 // minimum units per minute; raised so the shortest show still fits its card content
 const DEFAULT_DURATION = 150 // minutes, when the movie has no duration
@@ -117,7 +118,7 @@ function textW(text, size, weight = 400, family = BODY) {
 
 const pct = (sold, total) => (total > 0 ? Math.min(1, Math.max(0, sold / total)) : 0)
 
-// Greedy lanes within one day: shows that overlap in time get separate lanes; back-to-back shows share one
+// Greedy lanes within one column: shows that overlap in time get separate lanes; back-to-back shows share one
 function packLanes(shows) {
   const laneEnds = []
   for (const d of [...shows].sort((a, b) => a.start - b.start || a.end - b.end)) {
@@ -159,7 +160,7 @@ function minCardWidth(shows, badge) {
   let w = 0
   for (const d of shows) {
     const head = textW(d.s.showTimeText || '', TIME_SIZE, 700, DISPLAY) + 8 + pill
-    const sub = textW(`till ${clockLabel(d.end)}`, SUB_SIZE) + 10 + textW(d.tag, SUB_SIZE, 500)
+    const sub = textW(`till ${clockLabel(d.end)}`, SUB_SIZE)
     const foot = textW(footerText(d.s), FOOT_SIZE) + 10 + textW(statusOf(d.s.statusColor).label, FOOT_SIZE, 500)
     let cats = 0
     for (const l of d.lines) {
@@ -185,7 +186,7 @@ function renderCard({ d, x, y, w, h, flagged, badge }) {
   out.push(`<g clip-path="url(#${clip})">`)
   out.push(`<rect x="${x}" y="${y}" width="${STRIP}" height="${h}" fill="${st.color}"/>`)
 
-  // Header: time (+ tag pill), end time and language
+  // Header: time (+ tag pill) and end time
   out.push(`<text x="${L}" y="${y + 19}" font-family="${DISPLAY}" font-size="${TIME_SIZE}" font-weight="700" fill="${C.text}">${escHtml(s.showTimeText || '')}</text>`)
   if (flagged) {
     const pw = textW(badge, PILL_SIZE, 700) + 14
@@ -193,7 +194,6 @@ function renderCard({ d, x, y, w, h, flagged, badge }) {
     out.push(`<text x="${R - pw / 2}" y="${y + 18.5}" font-size="${PILL_SIZE}" font-weight="700" letter-spacing="0.7" text-anchor="middle" fill="${C.bgTop}">${escHtml(badge)}</text>`)
   }
   out.push(`<text x="${L}" y="${y + 33}" font-size="${SUB_SIZE}" fill="${C.faint}">${escHtml(`till ${clockLabel(d.end)}`)}</text>`)
-  out.push(`<text x="${R}" y="${y + 33}" font-size="${SUB_SIZE}" font-weight="500" text-anchor="end" fill="${C.muted}">${escHtml(d.tag)}</text>`)
   out.push(`<line x1="${x + STRIP}" y1="${y + HEAD_H}" x2="${x + w}" y2="${y + HEAD_H}" stroke="${C.divider}" stroke-width="1"/>`)
 
   // Seat rows: name (+ "N left" when scarce) and price, then a capacity bar (filled = booked)
@@ -222,8 +222,9 @@ function renderCard({ d, x, y, w, h, flagged, badge }) {
   return out.join('')
 }
 
-// ---------- One image (up to DAYS_PER_IMAGE days) ----------
-// Layout shared by every image of one render: card width, minutes -> units, time axis and column width
+// ---------- Pages ----------
+// Layout shared by every image of one render (card width, minutes -> units, time axis), so swiping between
+// the days of an album keeps the same scale and height. Column widths are per image.
 function sharedLayout(shows, badge) {
   const cardW = minCardWidth(shows, badge)
   // Minutes are scaled so the shortest show still fits the tallest card content
@@ -231,106 +232,123 @@ function sharedLayout(shows, badge) {
   const ppm = Math.max(BASE_PPM, Math.max(...shows.map((d) => cardContentH(d.lines.length))) / shortest)
   const axisStart = Math.floor(Math.min(...shows.map((d) => d.start)) / 60) * 60
   const axisEnd = Math.ceil(Math.max(...shows.map((d) => d.end)) / 60) * 60
-  // Every column is wide enough for the busiest day's side-by-side shows
-  const dates = [...new Set(shows.map((d) => d.date))]
-  const lanes = Math.max(...dates.map((dt) => packLanes(shows.filter((d) => d.date === dt))))
-  const colW = COL_PAD * 2 + lanes * cardW + (lanes - 1) * LANE_GAP
-  return { cardW, ppm, axisStart, axisEnd, colW }
+  return { cardW, ppm, axisStart, axisEnd }
 }
 
-function addDays(dateStr, n) {
-  const d = new Date(`${dateStr}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + n)
-  return d.toISOString().slice(0, 10)
-}
-
-function renderPage({ title, subtitle, days, flaggedIds, badge, pageNo, pages, layout }) {
-  const all = days.flatMap((dy) => dy.shows)
-  const { cardW, ppm, axisStart, axisEnd, colW } = layout
-  const yOf = (m) => gridTop + (m - axisStart) * ppm
-
-  // Columns: fixed width; lanes were assigned by sharedLayout
-  let cx = MARGIN + GUTTER
-  for (const dy of days) {
-    dy.x = cx
-    dy.w = colW
-    cx += colW
+// Legend items laid out left to right, wrapping to a new line when the image is narrow
+function legend(x0, y0, maxX, showTag, badge) {
+  const items = [{ w: 36 + textW('booked', 10.5), draw: (x, y) =>
+    `<rect x="${x}" y="${y - 4}" width="30" height="${BAR_H}" rx="${BAR_H / 2}" fill="${C.track}"/>` +
+    `<rect x="${x}" y="${y - 4}" width="18" height="${BAR_H}" rx="${BAR_H / 2}" fill="${C.muted}"/>` +
+    `<text x="${x + 36}" y="${y}" font-size="10.5" fill="${C.muted}">booked</text>` }]
+  for (const key of ['G', 'Y', 'R']) {
+    items.push({ w: 13 + textW(STATUS[key].label, 10.5), draw: (x, y) =>
+      `<circle cx="${x + 4}" cy="${y - 3.5}" r="4" fill="${STATUS[key].color}"/>` +
+      `<text x="${x + 13}" y="${y}" font-size="10.5" fill="${C.muted}">${STATUS[key].label}</text>` })
   }
-  const W = cx + MARGIN
-  const gridTop = HEADER_H + DAY_HEAD_H
-  const gridBottom = gridTop + (axisEnd - axisStart) * ppm
-  const legendY = gridBottom + 22
-  const H = legendY + 26
+  if (showTag) {
+    const pw = textW(badge, PILL_SIZE, 700) + 14
+    items.push({ w: pw + 6 + textW('in this alert', 10.5), draw: (x, y) =>
+      `<rect x="${x}" y="${y - 12}" width="${pw}" height="16" rx="8" fill="${C.accent}"/>` +
+      `<text x="${x + pw / 2}" y="${y - 0.5}" font-size="${PILL_SIZE}" font-weight="700" letter-spacing="0.7" text-anchor="middle" fill="${C.bgTop}">${escHtml(badge)}</text>` +
+      `<text x="${x + pw + 6}" y="${y}" font-size="10.5" fill="${C.muted}">in this alert</text>` })
+  }
+  const out = []
+  let x = x0
+  let y = y0
+  for (const it of items) {
+    if (x > x0 && x + it.w > maxX) {
+      x = x0
+      y += 20
+    }
+    out.push(it.draw(x, y))
+    x += it.w + 16
+  }
+  return { svg: out.join(''), bottom: y }
+}
 
+function renderDay({ title, subtitle, date, shows, flaggedIds, badge, pageNo, pages, layout }) {
+  const { cardW, ppm, axisStart, axisEnd } = layout
+
+  // Columns: one per language + format, each as wide as its side-by-side shows need
+  const kinds = new Map()
+  for (const d of shows) {
+    if (!kinds.has(d.kind)) kinds.set(d.kind, { lang: d.lang, fmt: d.fmt, shows: [] })
+    kinds.get(d.kind).shows.push(d)
+  }
+  const cols = [...kinds.values()].sort((a, b) => a.lang.localeCompare(b.lang) || a.fmt.localeCompare(b.fmt))
+  for (const col of cols) {
+    col.lanes = packLanes(col.shows)
+    col.w = COL_PAD * 2 + col.lanes * cardW + (col.lanes - 1) * LANE_GAP
+  }
+
+  // Image width: the columns, but never narrower than the title block; spare width widens the columns evenly
+  const pageLabel = pages > 1 ? `${pageNo} / ${pages}` : ''
+  const headNeed = Math.max(textW(title, 22, 700, DISPLAY), textW(subtitle, 11.5)) + 14 + (pageLabel ? textW(pageLabel, 11, 500) + 16 : 0)
+  const colsW = cols.reduce((sum, c) => sum + c.w, 0)
+  const W = Math.ceil(Math.max(MARGIN + GUTTER + colsW + MARGIN, MARGIN + headNeed + MARGIN, MIN_W))
+  const extra = (W - (MARGIN + GUTTER + colsW + MARGIN)) / cols.length
+  let cx = MARGIN + GUTTER
+  for (const col of cols) {
+    col.w += extra
+    col.x = cx
+    col.cardW = (col.w - COL_PAD * 2 - (col.lanes - 1) * LANE_GAP) / col.lanes
+    cx += col.w
+  }
+
+  const dayTop = HEADER_H
+  const colTop = dayTop + DAY_HEAD_H
+  const gridTop = colTop + COL_HEAD_H
+  const gridBottom = gridTop + (axisEnd - axisStart) * ppm
+  const yOf = (m) => gridTop + (m - axisStart) * ppm
   const body = []
 
   // Title
   body.push(`<rect x="${MARGIN}" y="20" width="4" height="40" rx="2" fill="${C.accent}"/>`)
   body.push(`<text x="${MARGIN + 14}" y="40" font-family="${DISPLAY}" font-size="22" font-weight="700" fill="${C.text}">${escHtml(title)}</text>`)
   body.push(`<text x="${MARGIN + 14}" y="58" font-size="11.5" fill="${C.muted}">${escHtml(subtitle)}</text>`)
-  if (pages > 1) body.push(`<text x="${W - MARGIN}" y="40" font-size="11" font-weight="500" text-anchor="end" fill="${C.faint}">${pageNo} / ${pages}</text>`)
+  if (pageLabel) body.push(`<text x="${W - MARGIN}" y="40" font-size="11" font-weight="500" text-anchor="end" fill="${C.faint}">${pageLabel}</text>`)
 
-  // Panel behind day headers and grid
-  body.push(`<rect x="${MARGIN - 6}" y="${HEADER_H - 6}" width="${W - (MARGIN - 6) * 2}" height="${gridBottom - HEADER_H + 14}" rx="14" fill="${C.panel}" stroke="${C.panelLine}" stroke-width="1"/>`)
+  // Panel behind the day header, column headers and grid
+  body.push(`<rect x="${MARGIN - 6}" y="${dayTop - 6}" width="${W - (MARGIN - 6) * 2}" height="${gridBottom - dayTop + 14}" rx="14" fill="${C.panel}" stroke="${C.panelLine}" stroke-width="1"/>`)
 
-  // Day headers + column separators
-  days.forEach((dy, i) => {
-    const dp = dateParts(dy.date)
-    const chipX = dy.x + COL_PAD + 2
-    const chipY = HEADER_H + 6
-    body.push(`<rect x="${chipX}" y="${chipY}" width="38" height="38" rx="9" fill="${C.chip}" stroke="${C.cardLine}" stroke-width="1"/>`)
-    body.push(`<text x="${chipX + 19}" y="${chipY + 14}" font-size="8.5" font-weight="700" letter-spacing="1" text-anchor="middle" fill="${C.accent}">${escHtml(dp.month)}</text>`)
-    body.push(`<text x="${chipX + 19}" y="${chipY + 31}" font-family="${DISPLAY}" font-size="16" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(dp.day)}</text>`)
-    body.push(`<text x="${chipX + 48}" y="${chipY + 17}" font-family="${DISPLAY}" font-size="14" font-weight="700" fill="${C.text}">${escHtml(dp.weekday)}</text>`)
-    const count = dy.shows.length ? `${dy.shows.length} show${dy.shows.length === 1 ? '' : 's'}` : 'No shows'
-    body.push(`<text x="${chipX + 48}" y="${chipY + 32}" font-size="10.5" fill="${C.faint}">${count}</text>`)
-    if (i > 0) body.push(`<line x1="${dy.x}" y1="${HEADER_H + 2}" x2="${dy.x}" y2="${gridBottom}" stroke="${C.colLine}" stroke-width="1"/>`)
+  // Day header: date chip, weekday, show count
+  const dp = dateParts(date)
+  const chipX = MARGIN + 6
+  const chipY = dayTop + 6
+  body.push(`<rect x="${chipX}" y="${chipY}" width="38" height="38" rx="9" fill="${C.chip}" stroke="${C.cardLine}" stroke-width="1"/>`)
+  body.push(`<text x="${chipX + 19}" y="${chipY + 14}" font-size="8.5" font-weight="700" letter-spacing="1" text-anchor="middle" fill="${C.accent}">${escHtml(dp.month)}</text>`)
+  body.push(`<text x="${chipX + 19}" y="${chipY + 31}" font-family="${DISPLAY}" font-size="16" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(dp.day)}</text>`)
+  body.push(`<text x="${chipX + 48}" y="${chipY + 17}" font-family="${DISPLAY}" font-size="15" font-weight="700" fill="${C.text}">${escHtml(dp.weekday)}</text>`)
+  body.push(`<text x="${chipX + 48}" y="${chipY + 32}" font-size="10.5" fill="${C.faint}">${shows.length} show${shows.length === 1 ? '' : 's'}</text>`)
+  body.push(`<line x1="${MARGIN}" y1="${colTop}" x2="${W - MARGIN}" y2="${colTop}" stroke="${C.colLine}" stroke-width="1"/>`)
+
+  // Column headers (language, format) and separators
+  cols.forEach((col, i) => {
+    const mid = col.x + col.w / 2
+    body.push(`<text x="${mid}" y="${colTop + 18}" font-family="${DISPLAY}" font-size="13" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(col.lang || 'Other')}</text>`)
+    if (col.fmt) body.push(`<text x="${mid}" y="${colTop + 31}" font-size="8.5" font-weight="700" letter-spacing="0.5" text-anchor="middle" fill="${C.faint}">${escHtml(col.fmt)}</text>`)
+    if (i > 0) body.push(`<line x1="${col.x}" y1="${colTop}" x2="${col.x}" y2="${gridBottom}" stroke="${C.colLine}" stroke-width="1"/>`)
   })
 
   // Hour lines across all columns, half-hour lines fainter, labels in the gutter
   for (let m = axisStart; m <= axisEnd; m += 30) {
     const y = yOf(m)
     const full = m % 60 === 0
-    body.push(
-      `<line x1="${full ? MARGIN + GUTTER - 6 : MARGIN + GUTTER}" y1="${y}" x2="${W - MARGIN}" y2="${y}" stroke="${full ? C.hour : C.half}" stroke-width="1"${full ? '' : ' stroke-dasharray="2 4"'}/>`
-    )
+    body.push(`<line x1="${full ? MARGIN + GUTTER - 6 : MARGIN + GUTTER}" y1="${y}" x2="${W - MARGIN}" y2="${y}" stroke="${full ? C.hour : C.half}" stroke-width="1"${full ? '' : ' stroke-dasharray="2 4"'}/>`)
     if (full) body.push(`<text x="${MARGIN + GUTTER - 10}" y="${y + 3.5}" font-size="10" text-anchor="end" fill="${C.faint}">${hourLabel(m)}</text>`)
   }
 
   // Cards
-  for (const dy of days) {
-    for (const d of dy.shows) {
-      body.push(
-        renderCard({
-          d,
-          x: dy.x + COL_PAD + d.lane * (cardW + LANE_GAP),
-          y: yOf(d.start),
-          w: cardW,
-          h: (d.end - d.start) * ppm,
-          flagged: flaggedIds.has(String(d.s.sid)),
-          badge,
-        })
-      )
+  for (const col of cols) {
+    for (const d of col.shows) {
+      body.push(renderCard({ d, x: col.x + COL_PAD + d.lane * (col.cardW + LANE_GAP), y: yOf(d.start), w: col.cardW, h: (d.end - d.start) * ppm, flagged: flaggedIds.has(String(d.s.sid)), badge }))
     }
   }
 
-  // Legend
-  let lx = MARGIN
-  body.push(`<rect x="${lx}" y="${legendY - 4}" width="30" height="${BAR_H}" rx="${BAR_H / 2}" fill="${C.track}"/>`)
-  body.push(`<rect x="${lx}" y="${legendY - 4}" width="18" height="${BAR_H}" rx="${BAR_H / 2}" fill="${C.muted}"/>`)
-  body.push(`<text x="${lx + 36}" y="${legendY}" font-size="10.5" fill="${C.muted}">booked</text>`)
-  lx += 36 + textW('booked', 10.5) + 16
-  for (const key of ['G', 'Y', 'R']) {
-    body.push(`<circle cx="${lx + 4}" cy="${legendY - 3.5}" r="4" fill="${STATUS[key].color}"/>`)
-    body.push(`<text x="${lx + 13}" y="${legendY}" font-size="10.5" fill="${C.muted}">${STATUS[key].label}</text>`)
-    lx += 13 + textW(STATUS[key].label, 10.5) + 14
-  }
-  if (all.some((d) => flaggedIds.has(String(d.s.sid)))) {
-    const pw = textW(badge, PILL_SIZE, 700) + 14
-    body.push(`<rect x="${lx}" y="${legendY - 12}" width="${pw}" height="16" rx="8" fill="${C.accent}"/>`)
-    body.push(`<text x="${lx + pw / 2}" y="${legendY - 0.5}" font-size="${PILL_SIZE}" font-weight="700" letter-spacing="0.7" text-anchor="middle" fill="${C.bgTop}">${escHtml(badge)}</text>`)
-    body.push(`<text x="${lx + pw + 6}" y="${legendY}" font-size="10.5" fill="${C.muted}">in this alert</text>`)
-  }
+  const lg = legend(MARGIN, gridBottom + 24, W - MARGIN, shows.some((d) => flaggedIds.has(String(d.s.sid))), badge)
+  body.push(lg.svg)
+  const H = lg.bottom + 22
 
   const scale = OUT_MAX / Math.max(W, H)
   const svg =
@@ -347,7 +365,7 @@ function renderPage({ title, subtitle, days, flaggedIds, badge, pageNo, pages, l
 }
 
 /**
- * Renders calendar images, DAYS_PER_IMAGE days per image.
+ * Renders one calendar image per day.
  * @param {object} opts
  * @param {string} opts.title           movie name
  * @param {string} opts.cinema          cinema name
@@ -355,52 +373,50 @@ function renderPage({ title, subtitle, days, flaggedIds, badge, pageNo, pages, l
  * @param {object[]} opts.movies        movies (for runtime)
  * @param {Set<string>} opts.highlightIds  session ids to tag; when set, only days with tagged shows are drawn
  * @param {string} opts.highlightLabel  tag text, e.g. "NEW"
- * @returns {Buffer[]} PNGs (empty when there is nothing to draw)
+ * @returns {Buffer[]} PNGs, one per day in date order (empty when there is nothing to draw)
  */
 export function renderTimelines({ title, cinema, sessions, movies, highlightIds = new Set(), highlightLabel = 'NEW' }) {
   const durationById = new Map(movies.map((m) => [m.id, Number(m.duration) || DEFAULT_DURATION]))
-  const formats = new Set(sessions.map((s) => s.premiumLabel || s.scrnFmt || '').filter(Boolean))
-  const oneFormat = formats.size <= 1
 
   const shows = sessions
     .map((s, idx) => {
       const start = startMinutes(s)
       if (start === null) return null
-      const end = start + (durationById.get(s.mid) || DEFAULT_DURATION)
+      const lang = s.lang || 'Other'
       const fmt = s.premiumLabel || s.scrnFmt || ''
-      // Language on every card; the format too when the image mixes formats (otherwise it's in the subtitle)
-      const tag = [s.lang || '', oneFormat ? '' : fmt].filter(Boolean).join(' · ')
-      return { s, idx, start, end, tag, lines: cardLines(s), date: s.showDate || String(s.showTimeLocal).split('T')[0] }
+      return {
+        s,
+        idx,
+        start,
+        end: start + (durationById.get(s.mid) || DEFAULT_DURATION),
+        lang,
+        fmt,
+        kind: `${lang}|${fmt}`,
+        lines: cardLines(s),
+        date: s.showDate || String(s.showTimeLocal).split('T')[0],
+      }
     })
     .filter(Boolean)
   if (shows.length === 0) return []
 
-  // Days: the ones with tagged shows (alerts), or every day (/now)
+  // Days: the ones with tagged shows (alerts), or every day
   const allDates = [...new Set(shows.map((d) => d.date))].sort()
   const flagged = allDates.filter((dt) => shows.some((x) => x.date === dt && highlightIds.has(String(x.s.sid))))
   const dates = flagged.length ? flagged : allDates
+  const drawn = shows.filter((d) => dates.includes(d.date))
 
-  const subtitle = [cinema, oneFormat ? [...formats][0] : ''].filter(Boolean).join(' · ')
-  // Pages of 3 days; a short last page is filled with the following days (which show their shows, if any)
-  const pageDates = []
-  for (let p = 0; p < dates.length; p += DAYS_PER_IMAGE) {
-    const page = dates.slice(p, p + DAYS_PER_IMAGE)
-    while (page.length < DAYS_PER_IMAGE) page.push(addDays(page[page.length - 1], 1))
-    pageDates.push(page)
-  }
-  const drawn = shows.filter((d) => pageDates.flat().includes(d.date))
   const layout = sharedLayout(drawn, highlightLabel)
-  const pngs = pageDates.map((page, p) =>
-    renderPage({
+  return dates.map((date, i) =>
+    renderDay({
       title,
-      subtitle,
-      days: page.map((date) => ({ date, shows: drawn.filter((d) => d.date === date) })),
+      subtitle: cinema,
+      date,
+      shows: drawn.filter((d) => d.date === date),
       flaggedIds: highlightIds,
       badge: highlightLabel,
-      pageNo: p + 1,
-      pages: pageDates.length,
+      pageNo: i + 1,
+      pages: dates.length,
       layout,
     })
   )
-  return pngs
 }
