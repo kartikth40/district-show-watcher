@@ -6,6 +6,5 @@
 /logs
 *.log
 
-/.kiro
 /state.local.json
 /.paused
