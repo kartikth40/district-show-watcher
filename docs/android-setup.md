@@ -101,8 +101,20 @@ places compete for the Telegram "Stop watching" button clicks.
 |---|---|
 | See what happened | `tail -n 40 ~/district-watcher/logs/watcher.log` |
 | Change what's watched | Edit `watchlist.json` on GitHub, then in Termux: `cd ~/district-watcher && git pull` |
-| Get code updates | `cd ~/district-watcher && git pull && npm ci`, then repeat step 5 if `scripts/termux-run.sh` changed |
+| Get code updates | `cd ~/district-watcher && git pull && npm ci && cp scripts/termux-run.sh ~/.termux/tasker/district-watcher.sh` |
 | Pause | Turn the macro off in MacroDroid, or press "Stop watching" in Telegram |
+
+## Termux closing after each run
+
+Each run ends on its own: the app exits as soon as the check is done, the script always exits with code 0,
+and a stuck run is killed after 4 minutes. Termux then has nothing left to run and closes.
+
+If Termux (or its notification) still stays open:
+
+- **"Execute in a terminal session" must be off** in the Termux:Tasker action. Background runs open no window.
+- **Close the session you opened yourself** during setup: type `exit` in it, or expand the Termux notification and tap **Exit**.
+  Termux stays alive while any session is open, even an idle one.
+- **Don't tap "Acquire wakelock"** in the Termux notification. A held wakelock keeps Termux running.
 
 ## If runs don't happen
 

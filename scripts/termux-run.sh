@@ -21,7 +21,16 @@ fi
 trap 'rm -rf "$LOCK"' EXIT
 
 echo "===== $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG"
-node app.js >> "$LOG" 2>&1
+
+# Hard limit so a stuck run (bad network) can never keep Termux alive: TERM after 4 min, KILL 15 s later
+timeout -k 15 240 node app.js >> "$LOG" 2>&1
+code=$?
+[ "$code" -eq 124 ] && echo "⏱️ Run killed after 4 minutes" >> "$LOG"
+[ "$code" -ne 0 ] && echo "exit code $code" >> "$LOG"
 
 # Keep the log small
 tail -n 400 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+
+# Always exit 0 so Termux closes the task/session even after a failed run
+# (failures are in the log and, after repeated errors, in Telegram)
+exit 0
