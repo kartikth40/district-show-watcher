@@ -1,6 +1,7 @@
 // Renders a "day timeline" PNG: one row per language/format, one card per show (start -> start + duration).
-// Each card lists seat categories (price + seats left) and an occupancy bar. Built as SVG and rasterised
-// with resvg using the bundled Roboto fonts, so it looks the same locally and on GitHub Actions.
+// Each card has three sections: header (time, end time, status), seat rows (name, price, capacity bar)
+// and a footer (hall fill). Built as SVG and rasterised with resvg using the bundled Roboto fonts,
+// so it looks the same locally, on GitHub Actions and on Android.
 import { Resvg } from '@resvg/resvg-js'
 import { fileURLToPath } from 'url'
 import { escHtml } from './util.js'
@@ -12,44 +13,71 @@ const FONT_FILES = ['Roboto-Regular.ttf', 'Roboto-Bold.ttf'].map((f) =>
 )
 const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: 'Roboto' }
 
-// Layout
-const W = 1000 // layout width
+// ---------- Layout ----------
+const W = 1000 // layout width (SVG units)
 const OUT_W = 1600 // PNG width
 const MARGIN = 20 // outer margin around day panels
-const PAD_L = 160 // row label column (from the image's left edge)
+const PAD_L = 170 // row label column
 const PAD_R = 40
 const CHART_W = W - PAD_L - PAD_R
-const LANE_GAP = 16 // room above each card for the NEW / FILLING pill
-const MAX_CATS = 4 // seat-category lines per card
-const CAT_LINE_H = 16
 const MAX_DAYS = 3
 const DEFAULT_DURATION = 150 // minutes, when the movie has no duration
 
-// Palette: dark neutral base, one accent for highlights, soft status colours
+// Card
+const MAX_CATS = 4 // seat rows per card
+const CARD_PAD = 12
+const CARD_R = 12
+const HEAD_H = 46 // time + end time
+const CAT_ROW_H = 29 // name/price line + capacity bar
+const CATS_PAD = 10 // space above and below the seat rows
+const FOOT_H = 26
+const BAR_H = 5
+const CARD_GAP = 8 // horizontal gap between cards in a lane
+const LANE_GAP = 18 // vertical gap between lanes (room for the NEW tag)
+const LOW_SEATS = 10 // show "N left" when a section has this few seats
+
+// Text sizes
+const TIME_SIZE = 16
+const SUB_SIZE = 10.5
+const CAT_SIZE = 11.5
+const FOOT_SIZE = 10.5
+
+// ---------- Palette ----------
 const C = {
-  bg: '#0d1015',
-  panel: '#141920',
-  panelLine: '#1f2630',
-  grid: '#232b36',
-  card: '#1b222c',
+  bgTop: '#0c0f14',
+  bgBottom: '#11151c',
+  panel: '#131820',
+  panelLine: '#1e2530',
+  grid: '#1f2731',
+  cardTop: '#1d242e',
+  cardBottom: '#181e27',
   cardLine: '#2a3340',
-  track: '#2a3340',
-  text: '#f2f5f9',
+  divider: '#262e3a',
+  track: '#262f3b',
+  text: '#f3f5f8',
   muted: '#9aa5b5',
-  faint: '#5f6b7b',
+  faint: '#5d6878',
   accent: '#a78bfa',
+  chip: '#1c2230',
 }
 const STATUS = {
   G: { color: '#34d399', label: 'Available' },
   Y: { color: '#fbbf24', label: 'Filling fast' },
   R: { color: '#f87171', label: 'Almost full' },
 }
-
 const statusOf = (code) => STATUS[code] || STATUS.G
 
+// ---------- Helpers ----------
 function startMinutes(s) {
   const m = /T(\d{2}):(\d{2})/.exec(s.showTimeLocal || '')
   return m ? Number(m[1]) * 60 + Number(m[2]) : null
+}
+
+function clockLabel(minutes) {
+  const t = ((minutes % 1440) + 1440) % 1440
+  const h = Math.floor(t / 60)
+  const m = t % 60
+  return `${String(h % 12 === 0 ? 12 : h % 12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`
 }
 
 function hourLabel(minutes) {
@@ -57,13 +85,10 @@ function hourLabel(minutes) {
   return `${h % 12 === 0 ? 12 : h % 12} ${h >= 12 ? 'PM' : 'AM'}`
 }
 
-function dayLabel(dateStr) {
-  return new Date(dateStr).toLocaleDateString('en-IN', {
-    timeZone: 'UTC', // dateStr is a plain YYYY-MM-DD
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  })
+function dateParts(dateStr) {
+  const d = new Date(dateStr)
+  const opt = (o) => d.toLocaleDateString('en-IN', { timeZone: 'UTC', ...o }) // dateStr is a plain YYYY-MM-DD
+  return { day: opt({ day: 'numeric' }), month: opt({ month: 'short' }).toUpperCase(), weekday: opt({ weekday: 'long' }), full: opt({ day: 'numeric', month: 'long' }) }
 }
 
 // Real rendered text width (px) using the bundled font. Roboto digits all share one width, so every digit is
@@ -82,16 +107,9 @@ function textW(text, size, bold = false) {
   return widthCache.get(key)
 }
 
-// Card text sizes and spacing
-const CAT_SIZE = 11.5
-const TIME_SIZE = 16
-const CARD_PAD_L = 14 // after the 4px status strip
-const CARD_PAD_R = 10
-const COL_GAP = 8 // seat name -> price
-const SEATS_GAP = 12 // price -> seats left
-const CARD_GAP = 6 // horizontal gap between cards in the same lane
+const pct = (sold, total) => (total > 0 ? Math.min(1, Math.max(0, sold / total)) : 0)
 
-// Greedy lane packing so overlapping shows in the same row stack instead of covering each other
+// Greedy lane packing by on-screen extent, so cards wider than their duration never overlap
 function packLanes(blocks) {
   const laneEnds = []
   for (const b of [...blocks].sort((a, c) => a.bx - c.bx)) {
@@ -103,97 +121,97 @@ function packLanes(blocks) {
   return laneEnds.length || 1
 }
 
-// Column widths for the seat lines of a set of cards, so name / price / seats never touch
-function measureColumns(linesList) {
-  const cols = { label: 0, price: 0, seats: 0 }
-  for (const lines of linesList) {
-    for (const l of lines) {
-      cols.label = Math.max(cols.label, textW(l.label, CAT_SIZE))
-      cols.price = Math.max(cols.price, textW(l.price, CAT_SIZE))
-      cols.seats = Math.max(cols.seats, textW(l.seats, CAT_SIZE, true))
-    }
-  }
-  return cols
-}
-
-// Narrowest card that fits the show time and all three columns
-function minCardWidth(cols, times) {
-  const seatsBlock = cols.label + (cols.price ? COL_GAP + cols.price : 0) + (cols.seats ? SEATS_GAP + cols.seats : 0)
-  const timeW = Math.max(0, ...times.map((t) => textW(t, TIME_SIZE, true)))
-  return Math.ceil(4 + CARD_PAD_L + Math.max(seatsBlock, timeW) + CARD_PAD_R)
-}
-
-// Seat lines for one card: [{ label, price, seats, status }]
+// Seat rows for one card: [{ label, price, avail, total, status }]
 function cardLines(s) {
-  // seatCategories sorts by price, so look the status up by matching values instead of index
   let lines = seatCategories(s.areas).map((c) => {
+    // seatCategories sorts by price, so match the area by values to get its own status
     const area = (s.areas || []).find((a) => a.price === c.price && a.sAvail === c.avail)
-    return {
-      label: c.short,
-      price: c.price ? `₹${c.price}` : '',
-      seats: c.avail != null ? String(c.avail) : '',
-      status: area?.statusColor || s.statusColor,
-    }
+    return { label: c.short, price: c.price ? `₹${c.price}` : '', avail: c.avail, total: c.total, status: area?.statusColor || s.statusColor }
   })
   if (lines.length > MAX_CATS) {
     const extra = lines.length - (MAX_CATS - 1)
-    lines = [...lines.slice(0, MAX_CATS - 1), { label: `+${extra} more`, price: '', seats: '', status: null }]
+    lines = [...lines.slice(0, MAX_CATS - 1), { label: `+${extra} more`, price: '', avail: null, total: null, status: null }]
   }
-  if (lines.length === 0) lines = [{ label: 'Seats', price: '', seats: String(s.avail ?? ''), status: s.statusColor }]
+  if (lines.length === 0) lines = [{ label: 'Seats', price: '', avail: s.avail ?? null, total: s.total ?? null, status: s.statusColor }]
   return lines
 }
 
-function renderCard({ s, bx, by, bw, bh, cols, flagged, badge, clipId }) {
+const lowNote = (l) => (l.avail != null && (l.avail <= LOW_SEATS || l.status === 'R') ? `${l.avail} left` : '')
+
+function footerText(s) {
+  const total = Number(s.total) || 0
+  return total > 0 ? `${Math.round(pct(total - Number(s.avail || 0), total) * 100)}% booked` : ''
+}
+
+// Narrowest card that fits every section's text
+function minCardWidth(shows) {
+  let w = 0
+  for (const d of shows) {
+    const head = textW(d.s.showTimeText || '', TIME_SIZE, true) + 22 // + status dot
+    const sub = textW(`till ${clockLabel(d.end)}`, SUB_SIZE)
+    const foot = textW(footerText(d.s), FOOT_SIZE) + 14 + textW(statusOf(d.s.statusColor).label, FOOT_SIZE, true)
+    let cats = 0
+    for (const l of d.lines) {
+      const note = lowNote(l)
+      cats = Math.max(cats, textW(l.label, CAT_SIZE) + (note ? 6 + textW(note, FOOT_SIZE, true) : 0) + 14 + textW(l.price, CAT_SIZE, true))
+    }
+    w = Math.max(w, head, sub, foot, cats)
+  }
+  return Math.ceil(Math.max(w + CARD_PAD * 2, 150))
+}
+
+// ---------- Card ----------
+function renderCard({ d, bx, by, bw, bh, flagged, badge }) {
+  const s = d.s
   const st = statusOf(s.statusColor)
-  const inner = bx + 4 + CARD_PAD_L
-  const right = bx + bw - CARD_PAD_R
-  const priceX = inner + cols.label + COL_GAP
+  const L = bx + CARD_PAD
+  const R = bx + bw - CARD_PAD
   const out = []
 
-  out.push(`<clipPath id="${clipId}"><rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="10"/></clipPath>`)
-  out.push(
-    `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="10" fill="${C.card}" ` +
-      `stroke="${flagged ? C.accent : C.cardLine}" stroke-width="${flagged ? 2 : 1}"/>`
-  )
+  // Body with a soft vertical gradient and a hairline border
+  out.push(`<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="${CARD_R}" fill="url(#card)" stroke="${C.cardLine}" stroke-width="1"/>`)
 
-  out.push(`<g clip-path="url(#${clipId})">`)
-  // Status accent strip on the left edge
-  out.push(`<rect x="${bx}" y="${by}" width="4" height="${bh}" fill="${st.color}"/>`)
+  // Header: time, end time, status dot
+  out.push(`<text x="${L}" y="${by + 24}" font-size="${TIME_SIZE}" font-weight="bold" fill="${C.text}">${escHtml(s.showTimeText || '')}</text>`)
+  out.push(`<text x="${L}" y="${by + 38}" font-size="${SUB_SIZE}" fill="${C.faint}">${escHtml(`till ${clockLabel(d.end)}`)}</text>`)
+  out.push(`<circle cx="${R - 4}" cy="${by + 19}" r="7" fill="${st.color}" opacity="0.18"/>`)
+  out.push(`<circle cx="${R - 4}" cy="${by + 19}" r="3.5" fill="${st.color}"/>`)
 
-  // Show time
-  out.push(`<text x="${inner}" y="${by + 24}" font-size="${TIME_SIZE}" font-weight="bold" fill="${C.text}">${escHtml(s.showTimeText || '')}</text>`)
+  // Divider
+  const catsTop = by + HEAD_H
+  out.push(`<line x1="${bx + 1}" y1="${catsTop}" x2="${bx + bw - 1}" y2="${catsTop}" stroke="${C.divider}" stroke-width="1"/>`)
 
-  // Seat categories in three aligned columns: name | price | seats left (right-aligned, coloured by that area's status)
-  cardLines(s).forEach((l, i) => {
-    const ly = by + 46 + i * CAT_LINE_H
-    out.push(`<text x="${inner}" y="${ly}" font-size="${CAT_SIZE}" fill="${C.muted}">${escHtml(l.label)}</text>`)
-    if (l.price) out.push(`<text x="${priceX}" y="${ly}" font-size="${CAT_SIZE}" fill="${C.text}">${escHtml(l.price)}</text>`)
-    if (l.seats) {
-      const color = l.status ? statusOf(l.status).color : C.muted
-      out.push(`<text x="${right}" y="${ly}" font-size="${CAT_SIZE}" font-weight="bold" text-anchor="end" fill="${color}">${escHtml(l.seats)}</text>`)
+  // Seat rows: name (+ "N left" when scarce) and price, then a capacity bar (filled = booked)
+  d.lines.forEach((l, i) => {
+    const ty = catsTop + CATS_PAD + i * CAT_ROW_H + 11
+    const color = l.status ? statusOf(l.status).color : C.faint
+    out.push(`<text x="${L}" y="${ty}" font-size="${CAT_SIZE}" fill="${C.muted}">${escHtml(l.label)}</text>`)
+    const note = lowNote(l)
+    if (note) {
+      out.push(`<text x="${L + textW(l.label, CAT_SIZE) + 6}" y="${ty}" font-size="${FOOT_SIZE}" font-weight="bold" fill="${color}">${escHtml(note)}</text>`)
+    }
+    if (l.price) out.push(`<text x="${R}" y="${ty}" font-size="${CAT_SIZE}" font-weight="bold" text-anchor="end" fill="${C.text}">${escHtml(l.price)}</text>`)
+    if (l.total) {
+      const barY = ty + 6
+      const barW = R - L
+      const fill = pct(l.total - (l.avail ?? l.total), l.total)
+      out.push(`<rect x="${L}" y="${barY}" width="${barW}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${C.track}"/>`)
+      if (fill > 0) out.push(`<rect x="${L}" y="${barY}" width="${Math.max(BAR_H, barW * fill)}" height="${BAR_H}" rx="${BAR_H / 2}" fill="${color}"/>`)
     }
   })
 
-  // Occupancy bar: how much of the hall is sold
-  const total = Number(s.total) || 0
-  const sold = total > 0 ? Math.min(1, Math.max(0, (total - Number(s.avail || 0)) / total)) : 0
-  const barY = by + bh - 11
-  const barW = right - inner
-  out.push(`<rect x="${inner}" y="${barY}" width="${barW}" height="3" rx="1.5" fill="${C.track}"/>`)
-  if (sold > 0) {
-    out.push(`<rect x="${inner}" y="${barY}" width="${Math.max(3, barW * sold)}" height="3" rx="1.5" fill="${st.color}"/>`)
-  }
-  out.push(`</g>`)
+  // Divider + footer: hall fill on the left, status on the right
+  const footTop = by + bh - FOOT_H
+  out.push(`<line x1="${bx + 1}" y1="${footTop}" x2="${bx + bw - 1}" y2="${footTop}" stroke="${C.divider}" stroke-width="1"/>`)
+  out.push(`<text x="${L}" y="${footTop + 17}" font-size="${FOOT_SIZE}" fill="${C.faint}">${escHtml(footerText(s))}</text>`)
+  out.push(`<text x="${R}" y="${footTop + 17}" font-size="${FOOT_SIZE}" font-weight="bold" text-anchor="end" fill="${st.color}">${escHtml(st.label)}</text>`)
 
-  // Highlight pill above the card's top-right corner
+  // Tag only (no border change): small pill on the top edge
   if (flagged) {
-    const pw = textW(badge, 10, true) + 16
-    const px = bx + bw - pw - 8
+    const pw = textW(badge, 9.5, true) + 18
+    const px = bx + bw - pw - 12
     out.push(`<rect x="${px}" y="${by - 9}" width="${pw}" height="18" rx="9" fill="${C.accent}"/>`)
-    out.push(
-      `<text x="${px + pw / 2}" y="${by + 4}" font-size="10" font-weight="bold" letter-spacing="0.6" ` +
-        `text-anchor="middle" fill="${C.bg}">${escHtml(badge)}</text>`
-    )
+    out.push(`<text x="${px + pw / 2}" y="${by + 4}" font-size="9.5" font-weight="bold" letter-spacing="0.8" text-anchor="middle" fill="${C.bgTop}">${escHtml(badge)}</text>`)
   }
 
   return out.join('')
@@ -205,8 +223,8 @@ function renderCard({ s, bx, by, bw, bh, cols, flagged, badge, clipId }) {
  * @param {string} opts.cinema          cinema name
  * @param {object[]} opts.sessions      sessions to draw (all relevant shows)
  * @param {object[]} opts.movies        movies (for duration)
- * @param {Set<string>} opts.highlightIds  session ids to mark with a badge
- * @param {string} opts.highlightLabel  badge text, e.g. "NEW"
+ * @param {Set<string>} opts.highlightIds  session ids to tag
+ * @param {string} opts.highlightLabel  tag text, e.g. "NEW"
  * @returns {Buffer|null} PNG, or null when there is nothing to draw
  */
 export function renderTimeline({ title, cinema, sessions, movies, highlightIds = new Set(), highlightLabel = 'NEW' }) {
@@ -222,56 +240,46 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
     .filter(Boolean)
   if (shows.length === 0) return null
 
-  // Days to draw: the ones with highlighted shows (or all days if none), max MAX_DAYS, in date order
+  // Days to draw: the ones with tagged shows (or all days if none), max MAX_DAYS, in date order
   const allDates = [...new Set(shows.map((d) => d.date))].sort()
-  const flaggedDates = allDates.filter((d) => shows.some((x) => x.date === d && highlightIds.has(String(x.s.sid))))
+  const flaggedDates = allDates.filter((dt) => shows.some((x) => x.date === dt && highlightIds.has(String(x.s.sid))))
   const pool = flaggedDates.length ? flaggedDates : allDates
   const dates = pool.slice(0, MAX_DAYS)
   const hiddenDays = pool.length - dates.length
   const drawn = shows.filter((d) => dates.includes(d.date))
 
-  // Shared time axis across all drawn days, whole hours
+  // Card content; width is shared by all cards, height is per row (that row's most seat types)
+  for (const d of drawn) d.lines = cardLines(d.s)
+  const cardHeight = (blocks) => HEAD_H + CATS_PAD * 2 + Math.max(...blocks.map((d) => d.lines.length)) * CAT_ROW_H - 6 + FOOT_H
+  const minW = minCardWidth(drawn)
+
+  // Shared time axis, whole hours; extended until the latest card fits inside the chart
   const axisStart = Math.floor(Math.min(...drawn.map((d) => d.start)) / 60) * 60
   let axisEnd = Math.ceil(Math.max(...drawn.map((d) => d.end)) / 60) * 60
   if (axisEnd - axisStart < 180) axisEnd = axisStart + 180
-
-  // Same columns on every card, so cards line up and nothing overlaps
-  for (const d of drawn) d.lines = cardLines(d.s)
-  const cols = measureColumns(drawn.map((d) => d.lines))
-  const minW = minCardWidth(cols, drawn.map((d) => d.s.showTimeText || ''))
-
-  // A late show's card may need room past its end time: add hours until the widest card fits
   const latestStart = Math.max(...drawn.map((d) => d.start))
   while (PAD_L + ((latestStart - axisStart) / (axisEnd - axisStart)) * CHART_W + minW > PAD_L + CHART_W) axisEnd += 60
   const x = (m) => PAD_L + ((m - axisStart) / (axisEnd - axisStart)) * CHART_W
-
-  // Label every N hours (1, 2, 3, 4 or 6) so labels never run into each other; gridlines stay hourly
-  const hourPx = (60 / (axisEnd - axisStart)) * CHART_W
-  const labelW = textW('12 PM', 10.5) + 10
-  const labelStep = [1, 2, 3, 4, 6].find((n) => n * hourPx >= labelW) || 6
   for (const d of drawn) {
     d.bx = x(d.start)
     d.bw = Math.max(x(d.end) - d.bx - CARD_GAP, minW)
   }
 
-  // Same card height everywhere: time + one line per seat category + occupancy bar
-  const maxLines = Math.max(...drawn.map((d) => d.lines.length))
-  const cardH = 36 + maxLines * CAT_LINE_H + 12
+  // Hour labels every N hours so they never collide; gridlines stay hourly
+  const hourPx = (60 / (axisEnd - axisStart)) * CHART_W
+  const labelStep = [1, 2, 3, 4, 6].find((n) => n * hourPx >= textW('12 PM', 10.5) + 12) || 6
 
   const body = []
-  let clip = 0
 
-  // Header
-  body.push(`<text x="${MARGIN + 8}" y="44" font-size="26" font-weight="bold" fill="${C.text}">${escHtml(title)}</text>`)
-  body.push(`<text x="${MARGIN + 8}" y="70" font-size="14" fill="${C.muted}">${escHtml(cinema)}</text>`)
-  body.push(
-    `<text x="${W - MARGIN - 8}" y="70" font-size="12" text-anchor="end" fill="${C.faint}">` +
-      `seat · price · <tspan font-weight="bold" fill="${C.muted}">seats left</tspan></text>`
-  )
+  // ---------- Image header ----------
+  body.push(`<rect x="${MARGIN + 8}" y="26" width="4" height="44" rx="2" fill="${C.accent}"/>`)
+  body.push(`<text x="${MARGIN + 22}" y="48" font-size="26" font-weight="bold" fill="${C.text}">${escHtml(title)}</text>`)
+  body.push(`<text x="${MARGIN + 22}" y="68" font-size="13" fill="${C.muted}">${escHtml(cinema)}</text>`)
   let y = 92
 
   for (const date of dates) {
     const dayShows = drawn.filter((d) => d.date === date)
+    const dp = dateParts(date)
 
     // Rows: one per language + format
     const rows = new Map()
@@ -282,91 +290,99 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
       rows.get(key).blocks.push(d)
     }
     const rowList = [...rows.values()].sort((a, b) => a.lang.localeCompare(b.lang))
-    for (const row of rowList) row.lanes = packLanes(row.blocks)
+    for (const row of rowList) {
+      row.lanes = packLanes(row.blocks)
+      row.cardH = cardHeight(row.blocks)
+    }
 
-    const headerH = 46
-    const axisH = 22
-    const rowsH = rowList.reduce((sum, r) => sum + r.lanes * (cardH + LANE_GAP) + 8, 0)
-    const panelH = headerH + axisH + rowsH + 14
-    const panelTop = y
+    const headerH = 64
+    const axisH = 20
+    const rowGap = 14
+    const rowsH = rowList.reduce((sum, r) => sum + r.lanes * (r.cardH + LANE_GAP) + rowGap, 0)
+    const panelH = headerH + axisH + rowsH + 6
+    const top = y
 
     // Day panel
-    body.push(
-      `<rect x="${MARGIN}" y="${panelTop}" width="${W - MARGIN * 2}" height="${panelH}" rx="14" ` +
-        `fill="${C.panel}" stroke="${C.panelLine}" stroke-width="1"/>`
-    )
-    body.push(`<text x="${MARGIN + 20}" y="${panelTop + 30}" font-size="17" font-weight="bold" fill="${C.text}">${escHtml(dayLabel(date))}</text>`)
-    body.push(
-      `<text x="${W - MARGIN - 20}" y="${panelTop + 30}" font-size="12" text-anchor="end" fill="${C.faint}">` +
-        `${dayShows.length} show${dayShows.length === 1 ? '' : 's'}</text>`
-    )
+    body.push(`<rect x="${MARGIN}" y="${top}" width="${W - MARGIN * 2}" height="${panelH}" rx="16" fill="${C.panel}" stroke="${C.panelLine}" stroke-width="1"/>`)
 
-    // Hour axis + dashed grid
-    const axisY = panelTop + headerH
-    const gridTop = axisY + axisH - 4
-    const gridBottom = panelTop + panelH - 12
+    // Date chip + weekday + summary
+    const chipX = MARGIN + 18
+    const chipY = top + 14
+    body.push(`<rect x="${chipX}" y="${chipY}" width="42" height="40" rx="9" fill="${C.chip}" stroke="${C.cardLine}" stroke-width="1"/>`)
+    body.push(`<text x="${chipX + 21}" y="${chipY + 15}" font-size="9" font-weight="bold" letter-spacing="1" text-anchor="middle" fill="${C.accent}">${escHtml(dp.month)}</text>`)
+    body.push(`<text x="${chipX + 21}" y="${chipY + 33}" font-size="17" font-weight="bold" text-anchor="middle" fill="${C.text}">${escHtml(dp.day)}</text>`)
+    body.push(`<text x="${chipX + 56}" y="${chipY + 18}" font-size="16" font-weight="bold" fill="${C.text}">${escHtml(dp.weekday)}</text>`)
+    const langs = [...new Set(dayShows.map((d) => d.s.lang || 'Other'))].join(' · ')
+    body.push(`<text x="${chipX + 56}" y="${chipY + 35}" font-size="11.5" fill="${C.faint}">${escHtml(`${dayShows.length} show${dayShows.length === 1 ? '' : 's'} · ${langs}`)}</text>`)
+
+    // Hour axis: labels, small ticks and faint hourly gridlines
+    const axisY = top + headerH
+    const gridTop = axisY + axisH
+    const gridBottom = top + panelH - 10
+    body.push(`<line x1="${PAD_L}" y1="${gridTop - 4}" x2="${PAD_L + CHART_W}" y2="${gridTop - 4}" stroke="${C.divider}" stroke-width="1"/>`)
     for (let m = axisStart; m <= axisEnd; m += 60) {
       const gx = x(m)
-      if (((m - axisStart) / 60) % labelStep === 0) body.push(`<text x="${gx}" y="${axisY + 10}" font-size="10.5" text-anchor="middle" fill="${C.faint}">${hourLabel(m)}</text>`)
-      body.push(`<line x1="${gx}" y1="${gridTop}" x2="${gx}" y2="${gridBottom}" stroke="${C.grid}" stroke-width="1" stroke-dasharray="2 5"/>`)
+      const labelled = ((m - axisStart) / 60) % labelStep === 0
+      if (labelled) body.push(`<text x="${gx}" y="${axisY + 8}" font-size="10.5" text-anchor="middle" fill="${C.faint}">${hourLabel(m)}</text>`)
+      body.push(`<line x1="${gx}" y1="${gridTop - (labelled ? 8 : 6)}" x2="${gx}" y2="${gridTop - 4}" stroke="${labelled ? C.faint : C.divider}" stroke-width="1"/>`)
+      body.push(`<line x1="${gx}" y1="${gridTop}" x2="${gx}" y2="${gridBottom}" stroke="${C.grid}" stroke-width="1" stroke-dasharray="1 5"/>`)
     }
 
     // Rows and cards
-    let ry = axisY + axisH
+    let ry = gridTop
     const cards = []
-    for (const row of rowList) {
-      body.push(`<text x="${MARGIN + 20}" y="${ry + LANE_GAP + 22}" font-size="15" font-weight="bold" fill="${C.text}">${escHtml(row.lang)}</text>`)
-      if (row.fmt) body.push(`<text x="${MARGIN + 20}" y="${ry + LANE_GAP + 40}" font-size="10.5" letter-spacing="0.4" fill="${C.faint}">${escHtml(row.fmt)}</text>`)
-
-      for (const b of row.blocks) {
-        const by = ry + LANE_GAP + b.lane * (cardH + LANE_GAP)
-        cards.push(
-          renderCard({
-            s: b.s,
-            bx: b.bx,
-            by,
-            bw: b.bw,
-            bh: cardH,
-            cols,
-            flagged: highlightIds.has(String(b.s.sid)),
-            badge: highlightLabel,
-            clipId: `c${clip++}`,
-          })
-        )
+    rowList.forEach((row, ri) => {
+      const rowH = row.lanes * (row.cardH + LANE_GAP)
+      if (ri > 0) body.push(`<line x1="${MARGIN + 18}" y1="${ry - rowGap / 2}" x2="${W - MARGIN - 18}" y2="${ry - rowGap / 2}" stroke="${C.panelLine}" stroke-width="1"/>`)
+      body.push(`<text x="${MARGIN + 18}" y="${ry + LANE_GAP + 20}" font-size="15" font-weight="bold" fill="${C.text}">${escHtml(row.lang)}</text>`)
+      if (row.fmt) {
+        const fw = textW(row.fmt, 9, true) + 14
+        body.push(`<rect x="${MARGIN + 18}" y="${ry + LANE_GAP + 30}" width="${fw}" height="17" rx="8.5" fill="none" stroke="${C.cardLine}" stroke-width="1"/>`)
+        body.push(`<text x="${MARGIN + 18 + fw / 2}" y="${ry + LANE_GAP + 42}" font-size="9" font-weight="bold" letter-spacing="0.5" text-anchor="middle" fill="${C.muted}">${escHtml(row.fmt)}</text>`)
       }
-      ry += row.lanes * (cardH + LANE_GAP) + 8
-    }
+      for (const b of row.blocks) {
+        const by = ry + LANE_GAP + b.lane * (row.cardH + LANE_GAP)
+        cards.push(renderCard({ d: b, bx: b.bx, by, bw: b.bw, bh: row.cardH, flagged: highlightIds.has(String(b.s.sid)), badge: highlightLabel }))
+      }
+      ry += rowH + rowGap
+    })
     body.push(...cards)
 
-    y = panelTop + panelH + 14
+    y = top + panelH + 14
   }
 
-  // Footer legend
-  y += 6
-  let lx = MARGIN + 8
+  // ---------- Legend ----------
+  y += 4
+  let lx = MARGIN + 10
+  // Capacity bar sample
+  body.push(`<rect x="${lx}" y="${y + 3}" width="34" height="${BAR_H}" rx="${BAR_H / 2}" fill="${C.track}"/>`)
+  body.push(`<rect x="${lx}" y="${y + 3}" width="20" height="${BAR_H}" rx="${BAR_H / 2}" fill="${C.muted}"/>`)
+  body.push(`<text x="${lx + 42}" y="${y + 10}" font-size="11.5" fill="${C.muted}">booked</text>`)
+  lx += 42 + textW('booked', 11.5) + 22
   for (const key of ['G', 'Y', 'R']) {
-    body.push(`<circle cx="${lx + 5}" cy="${y + 6}" r="5" fill="${STATUS[key].color}"/>`)
-    body.push(`<text x="${lx + 16}" y="${y + 10}" font-size="12" fill="${C.muted}">${STATUS[key].label}</text>`)
-    lx += 16 + textW(STATUS[key].label, 12) + 24
+    body.push(`<circle cx="${lx + 4}" cy="${y + 6}" r="4" fill="${STATUS[key].color}"/>`)
+    body.push(`<text x="${lx + 14}" y="${y + 10}" font-size="11.5" fill="${C.muted}">${STATUS[key].label}</text>`)
+    lx += 14 + textW(STATUS[key].label, 11.5) + 20
   }
-  const pw = textW(highlightLabel, 10, true) + 16
+  const pw = textW(highlightLabel, 9.5, true) + 18
   body.push(`<rect x="${lx}" y="${y - 3}" width="${pw}" height="18" rx="9" fill="${C.accent}"/>`)
-  body.push(`<text x="${lx + pw / 2}" y="${y + 10}" font-size="10" font-weight="bold" letter-spacing="0.6" text-anchor="middle" fill="${C.bg}">${escHtml(highlightLabel)}</text>`)
-  body.push(`<text x="${lx + pw + 8}" y="${y + 10}" font-size="12" fill="${C.muted}">in this alert</text>`)
+  body.push(`<text x="${lx + pw / 2}" y="${y + 10}" font-size="9.5" font-weight="bold" letter-spacing="0.8" text-anchor="middle" fill="${C.bgTop}">${escHtml(highlightLabel)}</text>`)
+  body.push(`<text x="${lx + pw + 8}" y="${y + 10}" font-size="11.5" fill="${C.muted}">in this alert</text>`)
   if (hiddenDays > 0) {
-    body.push(`<text x="${W - MARGIN - 8}" y="${y + 10}" font-size="12" text-anchor="end" fill="${C.faint}">+${hiddenDays} more day${hiddenDays > 1 ? 's' : ''}</text>`)
+    body.push(`<text x="${W - MARGIN - 10}" y="${y + 10}" font-size="11.5" text-anchor="end" fill="${C.faint}">+${hiddenDays} more day${hiddenDays > 1 ? 's' : ''}</text>`)
   }
   const H = y + 30
 
   const svg =
-    // Output is OUT_W px wide: the SVG size scales the W-wide layout 
+    // Output is OUT_W px wide: the SVG size scales the W-wide layout
     `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${Math.round((H * OUT_W) / W)}" viewBox="0 0 ${W} ${H}" font-family="Roboto">` +
-    `<rect width="${W}" height="${H}" fill="${C.bg}"/>` +
+    `<defs>` +
+    `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.bgTop}"/><stop offset="1" stop-color="${C.bgBottom}"/></linearGradient>` +
+    `<linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.cardTop}"/><stop offset="1" stop-color="${C.cardBottom}"/></linearGradient>` +
+    `</defs>` +
+    `<rect width="${W}" height="${H}" fill="url(#bg)"/>` +
     body.join('') +
     `</svg>`
 
-  const resvg = new Resvg(svg, {
-    font: FONT_OPTS,
-  })
-  return resvg.render().asPng()
+  return new Resvg(svg, { font: FONT_OPTS }).render().asPng()
 }
