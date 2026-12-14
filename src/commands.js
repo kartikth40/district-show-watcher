@@ -14,10 +14,11 @@ import { fetchMoviePage } from './district/movie.js'
 import { filterShows } from './watchers/cinema.js'
 import { renderTimeline } from './timeline.js'
 import { formatDate } from './format.js'
+import { STATE_FILE } from './state.js'
 
 const LOG_FILE = './logs/watcher.log'
 const LAST_CHECK_FILE = './logs/.last-check' // touched by scripts/termux-run.sh before each run
-const COMMANDS_VERSION = 2 // bump when COMMANDS changes so the Telegram "/" menu is refreshed
+const COMMANDS_VERSION = 3 // bump when COMMANDS changes so the Telegram "/" menu is refreshed
 
 export const COMMANDS = [
   ['now', 'Live shows for every watcher (add a day, e.g. /now 18)'],
@@ -25,6 +26,7 @@ export const COMMANDS = [
   ['status', 'Watchers, last check, code version'],
   ['log', 'Last lines of the run log (e.g. /log 50)'],
   ['update', 'Pull the latest code on the phone'],
+  ['reset', 'Clear saved state for a fresh start (/reset confirm)'],
   ['help', 'List commands'],
 ]
 
@@ -90,6 +92,23 @@ async function cmdStatus({ watchlist, state }) {
       `Host: ${escHtml(host())}\nLast run: ${last}\nCode: ${version}\n\n` +
       rows.join('\n')
   )
+}
+
+// Clears every watcher's saved state (known shows, dates, error counters, stopped flags) so the next check starts
+// fresh and alerts on all current shows again. Keeps _meta (Telegram offset, menu version) so old commands
+// don't run twice, and _reference.
+async function cmdReset({ state, arg }) {
+  const ids = Object.keys(state).filter((k) => !k.startsWith('_'))
+  if (arg.toLowerCase() !== 'confirm') {
+    return reply(
+      `🧹 <b>/reset</b> clears saved state in <code>${escHtml(STATE_FILE)}</code> for ${ids.length} watcher(s).\n` +
+        'This run then alerts on every current show again, as on a first run.\n' +
+        'Send <code>/reset confirm</code> to do it.'
+    )
+  }
+  for (const id of ids) delete state[id]
+  if (state._meta) delete state._meta.lastHeartbeatDate
+  await reply(`🧹 State cleared for ${ids.length} watcher(s).\nFresh alerts follow after this run's check.`)
 }
 
 async function cmdCheck(ctx) {
@@ -182,7 +201,7 @@ async function cmdNow({ watchlist, state, arg }) {
   }
 }
 
-const HANDLERS = { help: cmdHelp, status: cmdStatus, check: cmdCheck, log: cmdLog, update: cmdUpdate, now: cmdNow }
+const HANDLERS = { help: cmdHelp, status: cmdStatus, check: cmdCheck, log: cmdLog, update: cmdUpdate, now: cmdNow, reset: cmdReset }
 
 // Old alerts still carry a "Stop watching" button: answer the click (so the spinner ends) and remove the button
 async function retireStopButton(cb, chatId) {

@@ -2,7 +2,7 @@ import fs from 'fs'
 import { execSync } from 'child_process'
 
 // STATE_FILE lets a device keep its own state outside git, e.g. STATE_FILE=./state.local.json on the phone.
-const STATE_FILE = process.env.STATE_FILE || './state.json'
+export const STATE_FILE = process.env.STATE_FILE || './state.json'
 
 export function loadState() {
   if (!fs.existsSync(STATE_FILE)) return {}

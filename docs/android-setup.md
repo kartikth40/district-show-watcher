@@ -109,7 +109,8 @@ places compete for the same Telegram commands.
 ## Telegram commands
 
 The commands appear in the bot's "/" menu. Only messages from `TELEGRAM_CHAT_ID` are accepted.
-They are answered at the next run, so the reply can take up to one MacroDroid interval.
+They are answered at the next run, so the reply can take up to one MacroDroid interval. For a quick reply, run the
+macro by hand right after sending the command (in MacroDroid: open the macro → ⋮ → **Test actions**).
 
 | Command | What it does |
 |---|---|
@@ -118,6 +119,7 @@ They are answered at the next run, so the reply can take up to one MacroDroid in
 | `/check` | Makes the next run reply "nothing new" when its check finds nothing (normally it stays silent) |
 | `/status` | Watchers, last run, code version |
 | `/log`, `/log 50` | Last lines of `logs/watcher.log` |
+| `/reset` | Explains what it clears. `/reset confirm` clears saved state for all watchers; this run then alerts on every current show again, like a first run |
 | `/update` | `git pull` on the phone; reinstalls dependencies and the run script if they changed |
 | `/help` | List commands |
 
