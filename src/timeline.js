@@ -1,7 +1,8 @@
-// Renders calendar-style timeline PNGs (like Google Calendar's day view): one image per day, one column per
-// language + format, time running down the left, one card per show spanning exactly start -> start + runtime.
-// Shows that overlap in time sit side by side within their column. Card size and the time axis are shared by
-// all images of one render, so an album keeps the same scale; each image is as wide as its columns need.
+// Renders calendar-style timeline PNGs (like Google Calendar's day view): one column per day + language/format,
+// time running down the left, one card per show spanning exactly start -> start + runtime. Shows that overlap
+// in time sit side by side within their column. Up to 5 columns per image: whole days are packed together while
+// they fit, and a day with more columns is split. Card size and the time axis are shared by all images of one
+// render, so an album keeps the same scale; each image is as wide as its columns need.
 // Each card: header (time, end time), seat rows (name, price, capacity bar), footer (hall fill).
 // Built as SVG and rasterised with resvg using the bundled fonts (see assets/fonts/README.md), so it looks the
 // same locally, on GitHub Actions and on Android.
@@ -22,6 +23,7 @@ const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFa
 const OUT_MAX = 2560 // longest PNG side: Telegram resizes photos to at most 2560 px, so this is the most detail it keeps
 const MARGIN = 16
 const HEADER_H = 74 // title + cinema
+const MAX_COLS = 5 // columns (day + language/format) per image
 const DAY_HEAD_H = 50 // date chip + weekday
 const COL_HEAD_H = 40 // language + format per column
 const MIN_W = 300 // narrowest image, so the title and legend fit
@@ -267,19 +269,28 @@ function legend(x0, y0, maxX, showTag, badge) {
   return { svg: out.join(''), bottom: y }
 }
 
-function renderDay({ title, subtitle, date, shows, flaggedIds, badge, pageNo, pages, layout }) {
+// One image: a run of columns (each = one day + one language/format), grouped under their day headers
+function renderPage({ title, subtitle, cols, dayCounts, flaggedIds, badge, pageNo, pages, layout }) {
   const { cardW, ppm, axisStart, axisEnd } = layout
-
-  // Columns: one per language + format, each as wide as its side-by-side shows need
-  const kinds = new Map()
-  for (const d of shows) {
-    if (!kinds.has(d.kind)) kinds.set(d.kind, { lang: d.lang, fmt: d.fmt, shows: [] })
-    kinds.get(d.kind).shows.push(d)
-  }
-  const cols = [...kinds.values()].sort((a, b) => a.lang.localeCompare(b.lang) || a.fmt.localeCompare(b.fmt))
   for (const col of cols) {
     col.lanes = packLanes(col.shows)
     col.w = COL_PAD * 2 + col.lanes * cardW + (col.lanes - 1) * LANE_GAP
+  }
+
+  // Day groups: consecutive columns of the same date; each must be wide enough for its date header
+  const days = []
+  for (const col of cols) {
+    const last = days[days.length - 1]
+    if (last && last.date === col.date) last.cols.push(col)
+    else days.push({ date: col.date, cont: col.cont, cols: [col] })
+  }
+  for (const dy of days) {
+    const dp = dateParts(dy.date)
+    dy.dp = dp
+    dy.sub = `${dayCounts.get(dy.date)} show${dayCounts.get(dy.date) === 1 ? '' : 's'}${dy.cont ? ' · cont.' : ''}`
+    const need = 6 + 48 + Math.max(textW(dp.weekday, 15, 700, DISPLAY), textW(dy.sub, 10.5)) + 10
+    const have = dy.cols.reduce((sum, c) => sum + c.w, 0)
+    if (have < need) for (const c of dy.cols) c.w += (need - have) / dy.cols.length
   }
 
   // Image width: the columns, but never narrower than the title block; spare width widens the columns evenly
@@ -295,6 +306,10 @@ function renderDay({ title, subtitle, date, shows, flaggedIds, badge, pageNo, pa
     col.cardW = (col.w - COL_PAD * 2 - (col.lanes - 1) * LANE_GAP) / col.lanes
     cx += col.w
   }
+  for (const dy of days) {
+    dy.x = dy.cols[0].x
+    dy.w = dy.cols.reduce((sum, c) => sum + c.w, 0)
+  }
 
   const dayTop = HEADER_H
   const colTop = dayTop + DAY_HEAD_H
@@ -309,27 +324,31 @@ function renderDay({ title, subtitle, date, shows, flaggedIds, badge, pageNo, pa
   body.push(`<text x="${MARGIN + 14}" y="58" font-size="11.5" fill="${C.muted}">${escHtml(subtitle)}</text>`)
   if (pageLabel) body.push(`<text x="${W - MARGIN}" y="40" font-size="11" font-weight="500" text-anchor="end" fill="${C.faint}">${pageLabel}</text>`)
 
-  // Panel behind the day header, column headers and grid
+  // Panel behind day headers, column headers and grid
   body.push(`<rect x="${MARGIN - 6}" y="${dayTop - 6}" width="${W - (MARGIN - 6) * 2}" height="${gridBottom - dayTop + 14}" rx="14" fill="${C.panel}" stroke="${C.panelLine}" stroke-width="1"/>`)
-
-  // Day header: date chip, weekday, show count
-  const dp = dateParts(date)
-  const chipX = MARGIN + 6
-  const chipY = dayTop + 6
-  body.push(`<rect x="${chipX}" y="${chipY}" width="38" height="38" rx="9" fill="${C.chip}" stroke="${C.cardLine}" stroke-width="1"/>`)
-  body.push(`<text x="${chipX + 19}" y="${chipY + 14}" font-size="8.5" font-weight="700" letter-spacing="1" text-anchor="middle" fill="${C.accent}">${escHtml(dp.month)}</text>`)
-  body.push(`<text x="${chipX + 19}" y="${chipY + 31}" font-family="${DISPLAY}" font-size="16" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(dp.day)}</text>`)
-  body.push(`<text x="${chipX + 48}" y="${chipY + 17}" font-family="${DISPLAY}" font-size="15" font-weight="700" fill="${C.text}">${escHtml(dp.weekday)}</text>`)
-  body.push(`<text x="${chipX + 48}" y="${chipY + 32}" font-size="10.5" fill="${C.faint}">${shows.length} show${shows.length === 1 ? '' : 's'}</text>`)
   body.push(`<line x1="${MARGIN}" y1="${colTop}" x2="${W - MARGIN}" y2="${colTop}" stroke="${C.colLine}" stroke-width="1"/>`)
 
-  // Column headers (language, format) and separators
-  cols.forEach((col, i) => {
-    const mid = col.x + col.w / 2
-    body.push(`<text x="${mid}" y="${colTop + 18}" font-family="${DISPLAY}" font-size="13" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(col.lang || 'Other')}</text>`)
-    if (col.fmt) body.push(`<text x="${mid}" y="${colTop + 31}" font-size="8.5" font-weight="700" letter-spacing="0.5" text-anchor="middle" fill="${C.faint}">${escHtml(col.fmt)}</text>`)
-    if (i > 0) body.push(`<line x1="${col.x}" y1="${colTop}" x2="${col.x}" y2="${gridBottom}" stroke="${C.colLine}" stroke-width="1"/>`)
+  // Day headers (date chip, weekday, show count) with a strong line between days
+  days.forEach((dy, i) => {
+    const chipX = dy.x + 6
+    const chipY = dayTop + 6
+    body.push(`<rect x="${chipX}" y="${chipY}" width="38" height="38" rx="9" fill="${C.chip}" stroke="${C.cardLine}" stroke-width="1"/>`)
+    body.push(`<text x="${chipX + 19}" y="${chipY + 14}" font-size="8.5" font-weight="700" letter-spacing="1" text-anchor="middle" fill="${C.accent}">${escHtml(dy.dp.month)}</text>`)
+    body.push(`<text x="${chipX + 19}" y="${chipY + 31}" font-family="${DISPLAY}" font-size="16" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(dy.dp.day)}</text>`)
+    body.push(`<text x="${chipX + 48}" y="${chipY + 17}" font-family="${DISPLAY}" font-size="15" font-weight="700" fill="${C.text}">${escHtml(dy.dp.weekday)}</text>`)
+    body.push(`<text x="${chipX + 48}" y="${chipY + 32}" font-size="10.5" fill="${C.faint}">${escHtml(dy.sub)}</text>`)
+    if (i > 0) body.push(`<line x1="${dy.x}" y1="${dayTop - 6}" x2="${dy.x}" y2="${gridBottom}" stroke="${C.cardLine}" stroke-width="1.5"/>`)
   })
+
+  // Column headers (language, format) and faint separators inside a day
+  for (const dy of days) {
+    dy.cols.forEach((col, i) => {
+      const mid = col.x + col.w / 2
+      body.push(`<text x="${mid}" y="${colTop + 18}" font-family="${DISPLAY}" font-size="13" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(col.lang || 'Other')}</text>`)
+      if (col.fmt) body.push(`<text x="${mid}" y="${colTop + 31}" font-size="8.5" font-weight="700" letter-spacing="0.5" text-anchor="middle" fill="${C.faint}">${escHtml(col.fmt)}</text>`)
+      if (i > 0) body.push(`<line x1="${col.x}" y1="${colTop}" x2="${col.x}" y2="${gridBottom}" stroke="${C.colLine}" stroke-width="1"/>`)
+    })
+  }
 
   // Hour lines across all columns, half-hour lines fainter, labels in the gutter
   for (let m = axisStart; m <= axisEnd; m += 30) {
@@ -346,7 +365,8 @@ function renderDay({ title, subtitle, date, shows, flaggedIds, badge, pageNo, pa
     }
   }
 
-  const lg = legend(MARGIN, gridBottom + 24, W - MARGIN, shows.some((d) => flaggedIds.has(String(d.s.sid))), badge)
+  const pageShows = cols.flatMap((c) => c.shows)
+  const lg = legend(MARGIN, gridBottom + 24, W - MARGIN, pageShows.some((d) => flaggedIds.has(String(d.s.sid))), badge)
   body.push(lg.svg)
   const H = lg.bottom + 22
 
@@ -364,8 +384,34 @@ function renderDay({ title, subtitle, date, shows, flaggedIds, badge, pageNo, pa
   return new Resvg(svg, { font: FONT_OPTS }).render().asPng()
 }
 
+// Splits columns into images of at most MAX_COLS: whole days are packed together while they fit; a day with
+// more than MAX_COLS columns is cut into chunks of MAX_COLS (later chunks marked "cont.")
+function paginate(dayCols) {
+  const pages = []
+  let page = []
+  for (const cols of dayCols) {
+    if (cols.length > MAX_COLS) {
+      if (page.length) pages.push(page)
+      page = []
+      for (let i = 0; i < cols.length; i += MAX_COLS) {
+        const chunk = cols.slice(i, i + MAX_COLS).map((c) => ({ ...c, cont: i > 0 }))
+        if (chunk.length === MAX_COLS) pages.push(chunk)
+        else page = chunk // a short last chunk can share its image with the next day
+      }
+      continue
+    }
+    if (page.length + cols.length > MAX_COLS) {
+      pages.push(page)
+      page = []
+    }
+    page.push(...cols)
+  }
+  if (page.length) pages.push(page)
+  return pages
+}
+
 /**
- * Renders one calendar image per day.
+ * Renders calendar images: one column per day + language/format, at most MAX_COLS columns per image.
  * @param {object} opts
  * @param {string} opts.title           movie name
  * @param {string} opts.cinema          cinema name
@@ -373,7 +419,7 @@ function renderDay({ title, subtitle, date, shows, flaggedIds, badge, pageNo, pa
  * @param {object[]} opts.movies        movies (for runtime)
  * @param {Set<string>} opts.highlightIds  session ids to tag; when set, only days with tagged shows are drawn
  * @param {string} opts.highlightLabel  tag text, e.g. "NEW"
- * @returns {Buffer[]} PNGs, one per day in date order (empty when there is nothing to draw)
+ * @returns {Buffer[]} PNGs in date order (empty when there is nothing to draw)
  */
 export function renderTimelines({ title, cinema, sessions, movies, highlightIds = new Set(), highlightLabel = 'NEW' }) {
   const durationById = new Map(movies.map((m) => [m.id, Number(m.duration) || DEFAULT_DURATION]))
@@ -405,18 +451,22 @@ export function renderTimelines({ title, cinema, sessions, movies, highlightIds 
   const dates = flagged.length ? flagged : allDates
   const drawn = shows.filter((d) => dates.includes(d.date))
 
+  // Columns per day, ordered by language then format
+  const dayCounts = new Map()
+  const dayCols = dates.map((date) => {
+    const dayShows = drawn.filter((d) => d.date === date)
+    dayCounts.set(date, dayShows.length)
+    const kinds = new Map()
+    for (const d of dayShows) {
+      if (!kinds.has(d.kind)) kinds.set(d.kind, { date, lang: d.lang, fmt: d.fmt, shows: [] })
+      kinds.get(d.kind).shows.push(d)
+    }
+    return [...kinds.values()].sort((a, b) => a.lang.localeCompare(b.lang) || a.fmt.localeCompare(b.fmt))
+  })
+
   const layout = sharedLayout(drawn, highlightLabel)
-  return dates.map((date, i) =>
-    renderDay({
-      title,
-      subtitle: cinema,
-      date,
-      shows: drawn.filter((d) => d.date === date),
-      flaggedIds: highlightIds,
-      badge: highlightLabel,
-      pageNo: i + 1,
-      pages: dates.length,
-      layout,
-    })
+  const pages = paginate(dayCols)
+  return pages.map((cols, i) =>
+    renderPage({ title, subtitle: cinema, cols, dayCounts, flaggedIds: highlightIds, badge: highlightLabel, pageNo: i + 1, pages: pages.length, layout })
   )
 }
