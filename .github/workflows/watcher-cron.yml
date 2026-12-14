@@ -3,6 +3,7 @@ name: District Watcher
 on:
   schedule:
     - cron: '7,37 * * * *'   # every 30 minutes, at :07 and :37 (off the busy :00/:30 marks)
+      timezone: "Asia/Kolkata"   # IST
   workflow_dispatch:
 
 jobs:
