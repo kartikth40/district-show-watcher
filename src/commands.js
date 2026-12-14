@@ -15,13 +15,15 @@ import { filterShows } from './watchers/cinema.js'
 import { renderTimelines } from './timeline.js'
 import { formatDate } from './format.js'
 import { STATE_FILE } from './state.js'
+import { sendShowsText } from './notifications.js'
 
 const LOG_FILE = './logs/watcher.log'
 const LAST_CHECK_FILE = './logs/.last-check' // touched by scripts/termux-run.sh before each run
-const COMMANDS_VERSION = 3 // bump when COMMANDS changes so the Telegram "/" menu is refreshed
+const COMMANDS_VERSION = 4 // bump when COMMANDS changes so the Telegram "/" menu is refreshed
 
 export const COMMANDS = [
-  ['now', 'Live shows for every watcher (add a day, e.g. /now 18)'],
+  ['now', 'Live shows as images (add a day, e.g. /now 18)'],
+  ['list', 'Live shows as text (add a day, e.g. /list 18)'],
   ['check', 'Report this run\'s check result, even when nothing is new'],
   ['status', 'Watchers, last check, code version'],
   ['log', 'Last lines of the run log (e.g. /log 50)'],
@@ -156,13 +158,15 @@ async function cmdUpdate() {
   )
 }
 
-// Live shows: fetches each active watcher right now and sends the full timeline (nothing tagged)
-async function cmdNow({ watchlist, state, arg }) {
+// Fetches each active watcher (or the one named in arg) right now and calls show() with its live shows.
+// arg: "" = all watchers, "18" = only that day, "<id>" = one watcher. Handles movie-type watchers and
+// "not listed yet" itself, so show() only gets cinemas with shows.
+async function forEachLive({ watchlist, arg, cmd }, show) {
   const day = /^\d{1,2}$/.test(arg) ? Number(arg) : null
   let items = watchlist.filter((w) => w.enabled && !isExpired(w.expiresAt))
   if (arg && day === null) {
     const item = findWatcher(watchlist, arg)
-    if (!item) return reply(`No watcher matches “${escHtml(arg)}”. Try /now, /now 18 or /now &lt;id&gt;.`)
+    if (!item) return reply(`No watcher matches “${escHtml(arg)}”. Try /${cmd}, /${cmd} 18 or /${cmd} &lt;id&gt;.`)
     items = [item]
   }
   if (items.length === 0) return reply('No active watchers. See /status.')
@@ -186,20 +190,33 @@ async function cmdNow({ watchlist, state, arg }) {
     }
 
     let sessions = relevantSessions
-    if (day !== null) sessions = sessions.filter((s) => Number(String(s.showDate).slice(8, 10)) === day)
+    if (day !== null) sessions = sessions.filter((x) => Number(String(x.showDate).slice(8, 10)) === day)
     if (sessions.length === 0) {
       await reply(`📭 No shows${day !== null ? ` on the ${day}th` : ''} at <b>${escHtml(cinema)}</b>.`)
       continue
     }
-
-    const dates = [...new Set(sessions.map((s) => s.showDate))].sort()
-    const caption = `📋 <b>Live shows</b> · ${escHtml(cinema)}\n${sessions.length} shows · ${escHtml(dates.map(formatDate).join(', '))}\n<a href="${escHtml(item.url)}">Book</a>`
-    const pngs = renderTimelines({ title: item.movieFilter || 'All movies', cinema, sessions, movies: data.movies.length ? data.movies : relevantMovies })
-    if (!(await sendTelegramPhotos(pngs, caption, { parse_mode: 'HTML' }))) await reply(caption)
+    await show({ item, cinema, sessions, movies: data.movies.length ? data.movies : relevantMovies })
   }
 }
 
-const HANDLERS = { help: cmdHelp, status: cmdStatus, check: cmdCheck, log: cmdLog, update: cmdUpdate, now: cmdNow, reset: cmdReset }
+// /now: live shows as calendar image(s), nothing tagged
+async function cmdNow(ctx) {
+  await forEachLive({ ...ctx, cmd: 'now' }, async ({ item, cinema, sessions, movies }) => {
+    const dates = [...new Set(sessions.map((x) => x.showDate))].sort()
+    const caption = `📋 <b>Live shows</b> · ${escHtml(cinema)}\n${sessions.length} shows · ${escHtml(dates.map(formatDate).join(', '))}\n<a href="${escHtml(item.url)}">Book</a> · <i>/list for text</i>`
+    const pngs = renderTimelines({ title: item.movieFilter || 'All movies', cinema, sessions, movies })
+    if (!(await sendTelegramPhotos(pngs, caption, { parse_mode: 'HTML' }))) await reply(caption)
+  })
+}
+
+// /list: the same live shows as a text listing (split into several messages when long)
+async function cmdList(ctx) {
+  await forEachLive({ ...ctx, cmd: 'list' }, async ({ item, cinema, sessions, movies }) => {
+    await sendShowsText({ ...item, cinema }, sessions, movies, `📋 <b>${escHtml(item.movieFilter || 'Live shows')}</b> · ${sessions.length} shows`)
+  })
+}
+
+const HANDLERS = { help: cmdHelp, status: cmdStatus, check: cmdCheck, log: cmdLog, update: cmdUpdate, now: cmdNow, list: cmdList, reset: cmdReset }
 
 // Old alerts still carry a "Stop watching" button: answer the click (so the spinner ends) and remove the button
 async function retireStopButton(cb, chatId) {

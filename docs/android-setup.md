@@ -114,8 +114,9 @@ macro by hand right after sending the command (in MacroDroid: open the macro →
 
 | Command | What it does |
 |---|---|
-| `/now` | Fetches live shows right now and sends the timeline image (all shows, not just new ones) |
+| `/now` | Fetches live shows right now and sends the calendar image(s): all shows, 3 days per image |
 | `/now 18` | Same, for the 18th only |
+| `/list`, `/list 18` | The same live shows as a text listing (split into several messages when long) |
 | `/check` | Makes the next run reply "nothing new" when its check finds nothing (normally it stays silent) |
 | `/status` | Watchers, last run, code version |
 | `/log`, `/log 50` | Last lines of `logs/watcher.log` |

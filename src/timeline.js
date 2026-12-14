@@ -1,6 +1,7 @@
 // Renders calendar-style timeline PNGs (like Google Calendar's day view): one column per day, time running
 // down the left, one card per show spanning exactly start -> start + runtime. Shows that overlap in time sit
-// side by side within their day. At most 3 days per image; more days produce more images.
+// side by side within their day. Every image has 3 day columns; a short last page is filled with the following
+// days (shown as "No shows"). Card size, time axis and column width are shared by all images, so they match.
 // Each card: header (time, end time, language), seat rows (name, price, capacity bar), footer (hall fill).
 // Built as SVG and rasterised with resvg using the bundled fonts (see assets/fonts/README.md), so it looks the
 // same locally, on GitHub Actions and on Android.
@@ -222,25 +223,38 @@ function renderCard({ d, x, y, w, h, flagged, badge }) {
 }
 
 // ---------- One image (up to DAYS_PER_IMAGE days) ----------
-function renderPage({ title, subtitle, days, flaggedIds, badge, pageNo, pages }) {
+// Layout shared by every image of one render: card width, minutes -> units, time axis and column width
+function sharedLayout(shows, badge) {
+  const cardW = minCardWidth(shows, badge)
+  // Minutes are scaled so the shortest show still fits the tallest card content
+  const shortest = Math.min(...shows.map((d) => d.end - d.start))
+  const ppm = Math.max(BASE_PPM, Math.max(...shows.map((d) => cardContentH(d.lines.length))) / shortest)
+  const axisStart = Math.floor(Math.min(...shows.map((d) => d.start)) / 60) * 60
+  const axisEnd = Math.ceil(Math.max(...shows.map((d) => d.end)) / 60) * 60
+  // Every column is wide enough for the busiest day's side-by-side shows
+  const dates = [...new Set(shows.map((d) => d.date))]
+  const lanes = Math.max(...dates.map((dt) => packLanes(shows.filter((d) => d.date === dt))))
+  const colW = COL_PAD * 2 + lanes * cardW + (lanes - 1) * LANE_GAP
+  return { cardW, ppm, axisStart, axisEnd, colW }
+}
+
+function addDays(dateStr, n) {
+  const d = new Date(`${dateStr}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+function renderPage({ title, subtitle, days, flaggedIds, badge, pageNo, pages, layout }) {
   const all = days.flatMap((dy) => dy.shows)
-
-  // Card size: width shared by every card in the image; minutes are scaled so the shortest show fits its content
-  const cardW = minCardWidth(all, badge)
-  const shortest = Math.min(...all.map((d) => d.end - d.start))
-  const ppm = Math.max(BASE_PPM, Math.max(...all.map((d) => cardContentH(d.lines.length))) / shortest)
-
-  const axisStart = Math.floor(Math.min(...all.map((d) => d.start)) / 60) * 60
-  const axisEnd = Math.ceil(Math.max(...all.map((d) => d.end)) / 60) * 60
+  const { cardW, ppm, axisStart, axisEnd, colW } = layout
   const yOf = (m) => gridTop + (m - axisStart) * ppm
 
-  // Columns
+  // Columns: fixed width; lanes were assigned by sharedLayout
   let cx = MARGIN + GUTTER
   for (const dy of days) {
-    dy.lanes = packLanes(dy.shows)
     dy.x = cx
-    dy.w = COL_PAD * 2 + dy.lanes * cardW + (dy.lanes - 1) * LANE_GAP
-    cx += dy.w
+    dy.w = colW
+    cx += colW
   }
   const W = cx + MARGIN
   const gridTop = HEADER_H + DAY_HEAD_H
@@ -268,7 +282,8 @@ function renderPage({ title, subtitle, days, flaggedIds, badge, pageNo, pages })
     body.push(`<text x="${chipX + 19}" y="${chipY + 14}" font-size="8.5" font-weight="700" letter-spacing="1" text-anchor="middle" fill="${C.accent}">${escHtml(dp.month)}</text>`)
     body.push(`<text x="${chipX + 19}" y="${chipY + 31}" font-family="${DISPLAY}" font-size="16" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(dp.day)}</text>`)
     body.push(`<text x="${chipX + 48}" y="${chipY + 17}" font-family="${DISPLAY}" font-size="14" font-weight="700" fill="${C.text}">${escHtml(dp.weekday)}</text>`)
-    body.push(`<text x="${chipX + 48}" y="${chipY + 32}" font-size="10.5" fill="${C.faint}">${dy.shows.length} show${dy.shows.length === 1 ? '' : 's'}</text>`)
+    const count = dy.shows.length ? `${dy.shows.length} show${dy.shows.length === 1 ? '' : 's'}` : 'No shows'
+    body.push(`<text x="${chipX + 48}" y="${chipY + 32}" font-size="10.5" fill="${C.faint}">${count}</text>`)
     if (i > 0) body.push(`<line x1="${dy.x}" y1="${HEADER_H + 2}" x2="${dy.x}" y2="${gridBottom}" stroke="${C.colLine}" stroke-width="1"/>`)
   })
 
@@ -366,11 +381,26 @@ export function renderTimelines({ title, cinema, sessions, movies, highlightIds 
   const dates = flagged.length ? flagged : allDates
 
   const subtitle = [cinema, oneFormat ? [...formats][0] : ''].filter(Boolean).join(' · ')
-  const pages = Math.ceil(dates.length / DAYS_PER_IMAGE)
-  const pngs = []
-  for (let p = 0; p < pages; p++) {
-    const days = dates.slice(p * DAYS_PER_IMAGE, (p + 1) * DAYS_PER_IMAGE).map((date) => ({ date, shows: shows.filter((d) => d.date === date) }))
-    pngs.push(renderPage({ title, subtitle, days, flaggedIds: highlightIds, badge: highlightLabel, pageNo: p + 1, pages }))
+  // Pages of 3 days; a short last page is filled with the following days (which show their shows, if any)
+  const pageDates = []
+  for (let p = 0; p < dates.length; p += DAYS_PER_IMAGE) {
+    const page = dates.slice(p, p + DAYS_PER_IMAGE)
+    while (page.length < DAYS_PER_IMAGE) page.push(addDays(page[page.length - 1], 1))
+    pageDates.push(page)
   }
+  const drawn = shows.filter((d) => pageDates.flat().includes(d.date))
+  const layout = sharedLayout(drawn, highlightLabel)
+  const pngs = pageDates.map((page, p) =>
+    renderPage({
+      title,
+      subtitle,
+      days: page.map((date) => ({ date, shows: drawn.filter((d) => d.date === date) })),
+      flaggedIds: highlightIds,
+      badge: highlightLabel,
+      pageNo: p + 1,
+      pages: pageDates.length,
+      layout,
+    })
+  )
   return pngs
 }

@@ -30,13 +30,11 @@ export async function notify(item, newMaxDate, newDates, sessions, movies) {
   await sendTelegram(message)
 }
 
-// Sends a compact, mobile-friendly alert grouped by date -> movie/format -> language.
-// Commands (/now, /status, ...) replace the old per-message Stop button; see src/commands.js.
-// After the text, a day-timeline image is sent (unless item.timelineImage === false). It draws all of the
-// movie's shows (opts.allSessions) and outlines the ones this alert is about with opts.highlightLabel.
-export async function notifyShows(item, sessions, movies, heading, opts = {}) {
-  console.log(`   🚨 NOTIFY - ${heading.replace(/<[^>]+>/g, '')}`)
+const TG_TEXT_MAX = 3900 // Telegram allows 4096 characters per message; keep a margin for entities
 
+// Text listing of shows, grouped by date -> movie/format -> language, one line per show plus one per seat type.
+// Returns one or more HTML messages: lines are never split, and every line is valid HTML on its own.
+export function showsText(item, sessions, movies, heading) {
   const movieById = new Map(movies.map((m) => [m.id, m]))
   const sortKey = (s) => s.showTimeISO || s.showTimeLocal || s.showTime
   const sorted = [...sessions].sort((a, b) => String(sortKey(a)).localeCompare(String(sortKey(b))))
@@ -51,15 +49,14 @@ export async function notifyShows(item, sessions, movies, heading, opts = {}) {
     group.get(s.mid).push(s)
   }
 
-  let message = `${heading}\n📍 ${escHtml(item.cinema)}\n`
-
+  const lines = [heading, `📍 ${escHtml(item.cinema)}`]
   for (const [date, group] of byDate) {
-    message += `\n📅 <b>${escHtml(formatDate(date))}</b>\n`
+    lines.push('', `📅 <b>${escHtml(formatDate(date))}</b>`)
     for (const [mid, list] of group) {
       const movie = movieById.get(mid)
       const fmt = list[0].premiumLabel || list[0].scrnFmt || ''
       const meta = [fmt, movie?.duration ? `${movie.duration} min` : '', movie?.censor || '']
-      message += `<i>${escHtml(meta.filter(Boolean).join(' · '))}</i>\n`
+      lines.push(`<i>${escHtml(meta.filter(Boolean).join(' · '))}</i>`)
 
       const byLang = new Map()
       for (const s of list) {
@@ -68,37 +65,60 @@ export async function notifyShows(item, sessions, movies, heading, opts = {}) {
         byLang.get(lang).push(s)
       }
       for (const [lang, ss] of byLang) {
-        message += `\n<b>${escHtml(lang)}</b>\n`
+        lines.push('', `<b>${escHtml(lang)}</b>`)
         for (const s of ss) {
           const dot = s.statusColor === 'R' ? '🔴' : s.statusColor === 'Y' ? '🟡' : '🟢'
           const time = s.showTimeText || String(s.showTimeLocal || '').split('T')[1]?.slice(0, 5) || '?'
           const cats = seatCategories(s.areas)
-          message += `${dot} <b>${escHtml(time)}</b> · ${s.avail} left\n`
+          lines.push(`${dot} <b>${escHtml(time)}</b> · ${s.avail} left`)
           if (cats.length === 0) {
             const price = formatPriceRange(s.areas)
-            if (price) message += `      ${escHtml(price)}\n`
+            if (price) lines.push(`      ${escHtml(price)}`)
           }
           for (const c of cats) {
             const parts = [c.name, c.price ? `₹${c.price}` : '', c.avail != null ? `${c.avail} left` : '']
-            message += `      ${escHtml(parts.filter(Boolean).join(' · '))}\n`
+            lines.push(`      ${escHtml(parts.filter(Boolean).join(' · '))}`)
           }
         }
       }
     }
   }
+  lines.push('', `<a href="${escHtml(item.url)}">Book now 👀</a>`)
 
-  message += `\n<a href="${escHtml(item.url)}">Book now 👀</a>`
-  message += `\n<i>/now for all shows</i>`
-
-  await sendTelegram(message, {
-    parse_mode: 'HTML',
-    disable_web_page_preview: true,
-  })
-
-  if (item.timelineImage !== false) await sendTimelineImage(item, sessions, movies, opts)
+  const messages = []
+  let current = ''
+  for (const line of lines) {
+    if (current && current.length + line.length + 1 > TG_TEXT_MAX) {
+      messages.push(current.trimEnd())
+      current = ''
+    }
+    current += `${line}\n`
+  }
+  if (current.trim()) messages.push(current.trimEnd())
+  return messages
 }
 
-async function sendTimelineImage(item, sessions, movies, { allSessions, highlightLabel = 'NEW' } = {}) {
+export async function sendShowsText(item, sessions, movies, heading) {
+  for (const text of showsText(item, sessions, movies, heading)) {
+    await sendTelegram(text, { parse_mode: 'HTML', disable_web_page_preview: true })
+  }
+}
+
+// Show alerts ("now listed", "New shows", "Filling fast") are sent as calendar image(s) only, with a short
+// caption (heading, cinema, booking link). /list sends the text version. Falls back to text when
+// item.timelineImage === false or the image can't be made, so an alert is never lost.
+// The images draw all of the movie's shows (opts.allSessions) and tag the ones this alert is about.
+export async function notifyShows(item, sessions, movies, heading, opts = {}) {
+  console.log(`   🚨 NOTIFY - ${heading.replace(/<[^>]+>/g, '')}`)
+
+  if (item.timelineImage !== false) {
+    const caption = `${heading}\n📍 ${escHtml(item.cinema)}\n<a href="${escHtml(item.url)}">Book now 👀</a> · <i>/list for text</i>`
+    if (await sendTimelineImages(item, sessions, movies, caption, opts)) return
+  }
+  await sendShowsText(item, sessions, movies, heading)
+}
+
+async function sendTimelineImages(item, sessions, movies, caption, { allSessions, highlightLabel = 'NEW' } = {}) {
   try {
     const pngs = renderTimelines({
       title: item.movieFilter || movies[0]?.name || 'Shows',
@@ -108,10 +128,10 @@ async function sendTimelineImage(item, sessions, movies, { allSessions, highligh
       highlightIds: new Set(sessions.map((s) => String(s.sid))),
       highlightLabel,
     })
-    await sendTelegramPhotos(pngs)
+    return pngs.length > 0 && (await sendTelegramPhotos(pngs, caption, { parse_mode: 'HTML' }))
   } catch (err) {
-    // The text alert already went out; never fail the run over the image
     console.error(`   ⚠️ Timeline image failed: ${err.message}`)
+    return false
   }
 }
 
