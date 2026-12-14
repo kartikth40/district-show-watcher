@@ -58,8 +58,9 @@ export async function fetchCinemaData(baseUrl) {
   }
   add(first)
 
+  // The default page already holds the first date's sessions, so start from the second date
   const sep = baseUrl.includes('?') ? '&' : '?'
-  for (const date of first.sessionDates) {
+  for (const date of first.sessionDates.slice(1)) {
     await sleep(500)
     try {
       add(await fetchCinemaPage(`${baseUrl}${sep}fromdate=${date}`))
