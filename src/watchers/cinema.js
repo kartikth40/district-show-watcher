@@ -64,6 +64,32 @@ async function trackShows(ctx, ws, sessions, movies) {
   return { changed, alerted }
 }
 
+// Applies the watcher's movieFilter (fuzzy) and formatFilter to a cinema page's data.
+// Shared by the cron check and the /now command.
+export function filterShows(item, cinemaData) {
+  let relevantMovies = cinemaData.movies
+  let movieNotListed = false
+  if (item.movieFilter) {
+    relevantMovies = fuzzyMatchMovies(cinemaData.movies, item.movieFilter)
+    if (relevantMovies.length === 0) {
+      console.log(`   ⚠️ Movie "${item.movieFilter}" not found at this cinema`)
+      movieNotListed = true
+    }
+  }
+
+  let relevantSessions = cinemaData.sessions
+  if (!movieNotListed && item.movieFilter) {
+    const movieIds = new Set(relevantMovies.map((m) => m.id))
+    relevantSessions = relevantSessions.filter((s) => movieIds.has(s.mid))
+  }
+  if (!movieNotListed && item.formatFilter) {
+    relevantSessions = fuzzyMatchFormat(relevantSessions, item.formatFilter)
+  }
+  if (movieNotListed) relevantSessions = []
+
+  return { relevantMovies, relevantSessions, movieNotListed }
+}
+
 export async function checkCinemaWatcher(item, state) {
   const watcherId = watcherIdOf(item)
   console.log(`🔍 Checking: ${watcherId}`)
@@ -76,26 +102,7 @@ export async function checkCinemaWatcher(item, state) {
   const ctx = { ...item, id: watcherId, cinema: cinemaName }
   let changed = false
 
-  // Apply movie filter (fuzzy match)
-  let relevantMovies = cinemaData.movies
-  let movieNotListed = false
-  if (item.movieFilter) {
-    relevantMovies = fuzzyMatchMovies(cinemaData.movies, item.movieFilter)
-    if (relevantMovies.length === 0) {
-      console.log(`   ⚠️ Movie "${item.movieFilter}" not found at this cinema`)
-      movieNotListed = true
-    }
-  }
-
-  // Apply format filter to sessions
-  let relevantSessions = cinemaData.sessions
-  if (!movieNotListed && item.movieFilter) {
-    const movieIds = new Set(relevantMovies.map((m) => m.id))
-    relevantSessions = relevantSessions.filter((s) => movieIds.has(s.mid))
-  }
-  if (!movieNotListed && item.formatFilter) {
-    relevantSessions = fuzzyMatchFormat(relevantSessions, item.formatFilter)
-  }
+  const { relevantMovies, relevantSessions, movieNotListed } = filterShows(item, cinemaData)
 
   // Use all sessionDates for date tracking (even if movie not listed)
   const dates = cinemaData.sessionDates

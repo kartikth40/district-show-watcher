@@ -1,4 +1,4 @@
-import { sendTelegram, sendTelegramPhoto, stopKeyboard } from './telegram.js'
+import { sendTelegram, sendTelegramPhoto } from './telegram.js'
 import { renderTimeline } from './timeline.js'
 import { escHtml } from './util.js'
 import { formatDate, formatDateRange, formatPriceRange, formatSessionDetails, seatCategories } from './format.js'
@@ -31,7 +31,7 @@ export async function notify(item, newMaxDate, newDates, sessions, movies) {
 }
 
 // Sends a compact, mobile-friendly alert grouped by date -> movie/format -> language.
-// Every message carries a "Stop watching" button; clicking it stops this watcher (see processTelegramUpdates).
+// Commands (/now, /stop, ...) replace the old per-message Stop button; see src/commands.js.
 // After the text, a day-timeline image is sent (unless item.timelineImage === false). It draws all of the
 // movie's shows (opts.allSessions) and outlines the ones this alert is about with opts.highlightLabel.
 export async function notifyShows(item, sessions, movies, heading, opts = {}) {
@@ -88,11 +88,11 @@ export async function notifyShows(item, sessions, movies, heading, opts = {}) {
   }
 
   message += `\n<a href="${escHtml(item.url)}">Book now 👀</a>`
+  message += `\n<i>/now all shows · /stop pause</i>`
 
   await sendTelegram(message, {
     parse_mode: 'HTML',
     disable_web_page_preview: true,
-    reply_markup: stopKeyboard(item.id),
   })
 
   if (item.timelineImage !== false) await sendTimelineImage(item, sessions, movies, opts)

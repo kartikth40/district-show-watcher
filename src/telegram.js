@@ -1,6 +1,7 @@
 import { fetchWithRetry } from './http.js'
-import { escHtml } from './util.js'
-import { watcherIdOf, watcherKey } from './config.js'
+
+// Messages and photos sent in this run (lets /check report "nothing new" when no alert went out)
+export let sentCount = 0
 
 export async function sendTelegram(message, extra = {}) {
   const url = `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`
@@ -20,6 +21,7 @@ export async function sendTelegram(message, extra = {}) {
     return
   }
 
+  sentCount++
   console.log('   📨 Telegram notification sent')
 }
 
@@ -40,11 +42,13 @@ export async function sendTelegramPhoto(png, caption = '', extra = {}) {
     return false
   }
 
+  sentCount++
   console.log('   🖼️ Telegram timeline image sent')
   return true
 }
 
-async function telegramApi(method, body) {
+// Calls any Bot API method. Returns the parsed response, or null on failure.
+export async function telegramApi(method, body) {
   const url = `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`
   const res = await fetchWithRetry(url, {
     method: 'POST',
@@ -58,54 +62,4 @@ async function telegramApi(method, body) {
     return null
   }
   return json
-}
-
-export async function processTelegramUpdates(watchlist, state) {
-  if (!process.env.TELEGRAM_BOT_TOKEN) return false
-
-  const json = await telegramApi('getUpdates', {
-    offset: state._meta?.telegramOffset,
-    timeout: 0,
-    allowed_updates: ['callback_query'],
-  })
-  const updates = json?.result || []
-  if (updates.length === 0) return false
-
-  for (const update of updates) {
-    state._meta = { ...(state._meta || {}), telegramOffset: update.update_id + 1 }
-
-    const cb = update.callback_query
-    if (!cb?.data?.startsWith('stop:')) continue
-
-    // Only accept clicks coming from the configured chat
-    if (String(cb.message?.chat?.id) !== String(process.env.TELEGRAM_CHAT_ID)) continue
-
-    const key = cb.data.slice('stop:'.length)
-    const item = watchlist.find((w) => watcherKey(watcherIdOf(w)) === key)
-    if (!item) {
-      await telegramApi('answerCallbackQuery', { callback_query_id: cb.id, text: 'Unknown watcher' })
-      continue
-    }
-
-    const id = watcherIdOf(item)
-    state[id] = { ...(state[id] || {}), stopped: true, stoppedAt: new Date().toISOString() }
-    console.log(`🛑 Stop clicked for ${id}`)
-
-    await telegramApi('answerCallbackQuery', { callback_query_id: cb.id, text: `Stopped watching ${id}` })
-    await telegramApi('editMessageReplyMarkup', {
-      chat_id: cb.message.chat.id,
-      message_id: cb.message.message_id,
-      reply_markup: { inline_keyboard: [] },
-    })
-    await sendTelegram(
-      `🛑 Stopped watching <b>${escHtml(id)}</b>.\nTo resume, remove "stopped" from its entry in state.json.`,
-      { parse_mode: 'HTML' }
-    )
-  }
-
-  return true
-}
-
-export function stopKeyboard(watcherId) {
-  return { inline_keyboard: [[{ text: '🛑 Stop watching', callback_data: `stop:${watcherKey(watcherId)}` }]] }
 }

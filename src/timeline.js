@@ -1,17 +1,19 @@
 // Renders a "day timeline" PNG: one row per language/format, one card per show (start -> start + duration).
 // Each card has three sections: header (time, end time, status), seat rows (name, price, capacity bar)
-// and a footer (hall fill). Built as SVG and rasterised with resvg using the bundled Roboto fonts,
-// so it looks the same locally, on GitHub Actions and on Android.
+// and a footer (hall fill). Built as SVG and rasterised with resvg using the bundled fonts,
+// so it looks the same locally, on GitHub Actions and on Android. Fonts: see assets/fonts/README.md.
 import { Resvg } from '@resvg/resvg-js'
 import { fileURLToPath } from 'url'
 import { escHtml } from './util.js'
 import { seatCategories } from './format.js'
 
 // fontFiles, not fontBuffers: with buffers resvg-js takes ~260 ms per instance (vs ~2 ms), which made measuring slow
-const FONT_FILES = ['Roboto-Regular.ttf', 'Roboto-Bold.ttf'].map((f) =>
+const DISPLAY = 'Plus Jakarta Sans' // title, weekday, date, show times
+const BODY = 'Inter' // everything else
+const FONT_FILES = ['PlusJakartaSans-Bold.ttf', 'Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-Bold.ttf'].map((f) =>
   fileURLToPath(new URL(`../assets/fonts/${f}`, import.meta.url))
 )
-const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: 'Roboto' }
+const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: BODY }
 
 // ---------- Layout ----------
 const W = 1000 // layout width (SVG units)
@@ -91,16 +93,16 @@ function dateParts(dateStr) {
   return { day: opt({ day: 'numeric' }), month: opt({ month: 'short' }).toUpperCase(), weekday: opt({ weekday: 'long' }), full: opt({ day: 'numeric', month: 'long' }) }
 }
 
-// Real rendered text width (px) using the bundled font. Roboto digits all share one width, so every digit is
-// measured as "0": "₹1180" and "₹2200" share one cache entry and only a few distinct strings get measured.
+// Real rendered text width (px) with the bundled fonts, cached per string. `weight` is true (700) or a number.
 const widthCache = new Map()
-function textW(text, size, bold = false) {
-  const norm = String(text).replace(/[0-9]/g, '0')
-  const key = `${size}|${bold ? 'b' : 'r'}|${norm}`
+function textW(text, size, weight = 400, family = BODY) {
+  const norm = String(text)
+  const wt = weight === true ? 700 : weight || 400
+  const key = `${family}|${size}|${wt}|${norm}`
   if (!widthCache.has(key)) {
     const svg =
-      `<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="80"><text x="0" y="50" font-family="Roboto" ` +
-      `font-size="${size}"${bold ? ' font-weight="bold"' : ''}>${escHtml(norm)}</text></svg>`
+      `<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="80"><text x="0" y="50" font-family="${family}" ` +
+      `font-size="${size}" font-weight="${wt}">${escHtml(norm)}</text></svg>`
     const box = norm.trim() ? new Resvg(svg, { font: FONT_OPTS }).getBBox() : null
     widthCache.set(key, box ? box.x + box.width : 0)
   }
@@ -147,9 +149,9 @@ function footerText(s) {
 function minCardWidth(shows) {
   let w = 0
   for (const d of shows) {
-    const head = textW(d.s.showTimeText || '', TIME_SIZE, true) + 22 // + status dot
+    const head = textW(d.s.showTimeText || '', TIME_SIZE, 700, DISPLAY) + 22 // + status dot
     const sub = textW(`till ${clockLabel(d.end)}`, SUB_SIZE)
-    const foot = textW(footerText(d.s), FOOT_SIZE) + 14 + textW(statusOf(d.s.statusColor).label, FOOT_SIZE, true)
+    const foot = textW(footerText(d.s), FOOT_SIZE) + 14 + textW(statusOf(d.s.statusColor).label, FOOT_SIZE, 500)
     let cats = 0
     for (const l of d.lines) {
       const note = lowNote(l)
@@ -172,7 +174,7 @@ function renderCard({ d, bx, by, bw, bh, flagged, badge }) {
   out.push(`<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="${CARD_R}" fill="url(#card)" stroke="${C.cardLine}" stroke-width="1"/>`)
 
   // Header: time, end time, status dot
-  out.push(`<text x="${L}" y="${by + 24}" font-size="${TIME_SIZE}" font-weight="bold" fill="${C.text}">${escHtml(s.showTimeText || '')}</text>`)
+  out.push(`<text x="${L}" y="${by + 24}" font-family="${DISPLAY}" font-size="${TIME_SIZE}" font-weight="700" fill="${C.text}">${escHtml(s.showTimeText || '')}</text>`)
   out.push(`<text x="${L}" y="${by + 38}" font-size="${SUB_SIZE}" fill="${C.faint}">${escHtml(`till ${clockLabel(d.end)}`)}</text>`)
   out.push(`<circle cx="${R - 4}" cy="${by + 19}" r="7" fill="${st.color}" opacity="0.18"/>`)
   out.push(`<circle cx="${R - 4}" cy="${by + 19}" r="3.5" fill="${st.color}"/>`)
@@ -204,7 +206,7 @@ function renderCard({ d, bx, by, bw, bh, flagged, badge }) {
   const footTop = by + bh - FOOT_H
   out.push(`<line x1="${bx + 1}" y1="${footTop}" x2="${bx + bw - 1}" y2="${footTop}" stroke="${C.divider}" stroke-width="1"/>`)
   out.push(`<text x="${L}" y="${footTop + 17}" font-size="${FOOT_SIZE}" fill="${C.faint}">${escHtml(footerText(s))}</text>`)
-  out.push(`<text x="${R}" y="${footTop + 17}" font-size="${FOOT_SIZE}" font-weight="bold" text-anchor="end" fill="${st.color}">${escHtml(st.label)}</text>`)
+  out.push(`<text x="${R}" y="${footTop + 17}" font-size="${FOOT_SIZE}" font-weight="500" text-anchor="end" fill="${st.color}">${escHtml(st.label)}</text>`)
 
   // Tag only (no border change): small pill on the top edge
   if (flagged) {
@@ -273,7 +275,7 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
 
   // ---------- Image header ----------
   body.push(`<rect x="${MARGIN + 8}" y="26" width="4" height="44" rx="2" fill="${C.accent}"/>`)
-  body.push(`<text x="${MARGIN + 22}" y="48" font-size="26" font-weight="bold" fill="${C.text}">${escHtml(title)}</text>`)
+  body.push(`<text x="${MARGIN + 22}" y="48" font-family="${DISPLAY}" font-size="26" font-weight="700" fill="${C.text}">${escHtml(title)}</text>`)
   body.push(`<text x="${MARGIN + 22}" y="68" font-size="13" fill="${C.muted}">${escHtml(cinema)}</text>`)
   let y = 92
 
@@ -310,8 +312,8 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
     const chipY = top + 14
     body.push(`<rect x="${chipX}" y="${chipY}" width="42" height="40" rx="9" fill="${C.chip}" stroke="${C.cardLine}" stroke-width="1"/>`)
     body.push(`<text x="${chipX + 21}" y="${chipY + 15}" font-size="9" font-weight="bold" letter-spacing="1" text-anchor="middle" fill="${C.accent}">${escHtml(dp.month)}</text>`)
-    body.push(`<text x="${chipX + 21}" y="${chipY + 33}" font-size="17" font-weight="bold" text-anchor="middle" fill="${C.text}">${escHtml(dp.day)}</text>`)
-    body.push(`<text x="${chipX + 56}" y="${chipY + 18}" font-size="16" font-weight="bold" fill="${C.text}">${escHtml(dp.weekday)}</text>`)
+    body.push(`<text x="${chipX + 21}" y="${chipY + 33}" font-family="${DISPLAY}" font-size="17" font-weight="700" text-anchor="middle" fill="${C.text}">${escHtml(dp.day)}</text>`)
+    body.push(`<text x="${chipX + 56}" y="${chipY + 18}" font-family="${DISPLAY}" font-size="16" font-weight="700" fill="${C.text}">${escHtml(dp.weekday)}</text>`)
     const langs = [...new Set(dayShows.map((d) => d.s.lang || 'Other'))].join(' · ')
     body.push(`<text x="${chipX + 56}" y="${chipY + 35}" font-size="11.5" fill="${C.faint}">${escHtml(`${dayShows.length} show${dayShows.length === 1 ? '' : 's'} · ${langs}`)}</text>`)
 
@@ -364,10 +366,13 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
     body.push(`<text x="${lx + 14}" y="${y + 10}" font-size="11.5" fill="${C.muted}">${STATUS[key].label}</text>`)
     lx += 14 + textW(STATUS[key].label, 11.5) + 20
   }
-  const pw = textW(highlightLabel, 9.5, true) + 18
-  body.push(`<rect x="${lx}" y="${y - 3}" width="${pw}" height="18" rx="9" fill="${C.accent}"/>`)
-  body.push(`<text x="${lx + pw / 2}" y="${y + 10}" font-size="9.5" font-weight="bold" letter-spacing="0.8" text-anchor="middle" fill="${C.bgTop}">${escHtml(highlightLabel)}</text>`)
-  body.push(`<text x="${lx + pw + 8}" y="${y + 10}" font-size="11.5" fill="${C.muted}">in this alert</text>`)
+  // Tag legend only when this image tags something (/now images tag nothing)
+  if (highlightIds.size > 0) {
+    const pw = textW(highlightLabel, 9.5, true) + 18
+    body.push(`<rect x="${lx}" y="${y - 3}" width="${pw}" height="18" rx="9" fill="${C.accent}"/>`)
+    body.push(`<text x="${lx + pw / 2}" y="${y + 10}" font-size="9.5" font-weight="bold" letter-spacing="0.8" text-anchor="middle" fill="${C.bgTop}">${escHtml(highlightLabel)}</text>`)
+    body.push(`<text x="${lx + pw + 8}" y="${y + 10}" font-size="11.5" fill="${C.muted}">in this alert</text>`)
+  }
   if (hiddenDays > 0) {
     body.push(`<text x="${W - MARGIN - 10}" y="${y + 10}" font-size="11.5" text-anchor="end" fill="${C.faint}">+${hiddenDays} more day${hiddenDays > 1 ? 's' : ''}</text>`)
   }
@@ -375,7 +380,7 @@ export function renderTimeline({ title, cinema, sessions, movies, highlightIds =
 
   const svg =
     // Output is OUT_W px wide: the SVG size scales the W-wide layout
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${Math.round((H * OUT_W) / W)}" viewBox="0 0 ${W} ${H}" font-family="Roboto">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${Math.round((H * OUT_W) / W)}" viewBox="0 0 ${W} ${H}" font-family="${BODY}">` +
     `<defs>` +
     `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.bgTop}"/><stop offset="1" stop-color="${C.bgBottom}"/></linearGradient>` +
     `<linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.cardTop}"/><stop offset="1" stop-color="${C.cardBottom}"/></linearGradient>` +

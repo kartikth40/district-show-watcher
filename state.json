@@ -19,7 +19,7 @@
       "dates": "All bookable dates seen at last change",
       "movieNotified": "true after the first \"movie is now listed\" alert",
       "shows": "Known shows keyed by session id: { date, time, lang, status }. status is G (green), Y (filling fast) or R (almost full). A session id not listed here triggers a \"New shows\" alert",
-      "stopped": "true when you press \"Stop watching\" in Telegram. The watcher is skipped. Remove this key (or set false) to resume",
+      "stopped": "true after /stop <id> in Telegram (or an old Stop button). The watcher is skipped. /start <id> resumes it",
       "stoppedAt": "ISO time of the Stop click",
       "consecutiveErrors": "Failed runs in a row. Removed on the next successful run",
       "errorNotified": "true once the error alert was sent. Removed on recovery",
