@@ -38,10 +38,11 @@
     }
   },
   "_meta": {
-    "lastHeartbeatDate": "2026-12-12"
+    "lastHeartbeatDate": "2026-12-14"
   },
   "miraj-maximum-doomsday": {
-    "consecutiveErrors": 2,
-    "lastError": "HTTP 403 fetching https://www.district.in/movies/miraj-maximum-metropollis-mall-gurugram-CD7329"
+    "consecutiveErrors": 3,
+    "lastError": "HTTP 403 fetching https://www.district.in/movies/miraj-maximum-metropollis-mall-gurugram-CD7329",
+    "errorNotified": true
   }
 }
