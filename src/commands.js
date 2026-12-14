@@ -6,25 +6,22 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execSync } from 'child_process'
-import { telegramApi, sendTelegram, sendTelegramPhotos } from './telegram.js'
+import { telegramApi, sendTelegram } from './telegram.js'
 import { watcherIdOf } from './config.js'
 import { escHtml, isExpired } from './util.js'
 import { fetchCinemaData } from './district/cinema.js'
 import { fetchMoviePage } from './district/movie.js'
 import { filterShows } from './watchers/cinema.js'
-import { renderTimelines } from './timeline.js'
 import { formatDate } from './format.js'
 import { STATE_FILE } from './state.js'
 import { sendShowsText } from './notifications.js'
 
 const LOG_FILE = './logs/watcher.log'
 const LAST_CHECK_FILE = './logs/.last-check' // touched by scripts/termux-run.sh before each run
-const COMMANDS_VERSION = 4 // bump when COMMANDS changes so the Telegram "/" menu is refreshed
+const COMMANDS_VERSION = 5 // bump when COMMANDS changes so the Telegram "/" menu is refreshed
 
 export const COMMANDS = [
-  ['now', 'Live shows as images (add a day, e.g. /now 18)'],
-  ['list', 'Live shows as text (add a day, e.g. /list 18)'],
-  ['check', 'Report this run\'s check result, even when nothing is new'],
+  ['list', 'Live shows right now (add a day, e.g. /list 18)'],
   ['status', 'Watchers, last check, code version'],
   ['log', 'Last lines of the run log (e.g. /log 50)'],
   ['update', 'Pull the latest code on the phone'],
@@ -113,10 +110,6 @@ async function cmdReset({ state, arg }) {
   await reply(`🧹 State cleared for ${ids.length} watcher(s).\nFresh alerts follow after this run's check.`)
 }
 
-async function cmdCheck(ctx) {
-  ctx.result.forceCheck = true // run.js replies "nothing new" after the check if no alert went out
-}
-
 async function cmdLog({ arg }) {
   if (!fs.existsSync(LOG_FILE)) return reply('No log file here (logs are written by scripts/termux-run.sh on the phone).')
   const n = Math.min(Math.max(Number(arg) || 25, 5), 120)
@@ -199,24 +192,14 @@ async function forEachLive({ watchlist, arg, cmd }, show) {
   }
 }
 
-// /now: live shows as calendar image(s), nothing tagged
-async function cmdNow(ctx) {
-  await forEachLive({ ...ctx, cmd: 'now' }, async ({ item, cinema, sessions, movies }) => {
-    const dates = [...new Set(sessions.map((x) => x.showDate))].sort()
-    const caption = `📋 <b>Live shows</b> · ${escHtml(cinema)}\n${sessions.length} shows · ${escHtml(dates.map(formatDate).join(', '))}\n<a href="${escHtml(item.url)}">Book</a> · <i>/list for text</i>`
-    const pngs = renderTimelines({ title: item.movieFilter || 'All movies', cinema, sessions, movies })
-    if (!(await sendTelegramPhotos(pngs, caption, { parse_mode: 'HTML' }))) await reply(caption)
-  })
-}
-
-// /list: the same live shows as a text listing (split into several messages when long)
+// /list: live shows right now as a text listing (split into several messages when long)
 async function cmdList(ctx) {
   await forEachLive({ ...ctx, cmd: 'list' }, async ({ item, cinema, sessions, movies }) => {
     await sendShowsText({ ...item, cinema }, sessions, movies, `📋 <b>${escHtml(item.movieFilter || 'Live shows')}</b> · ${sessions.length} shows`)
   })
 }
 
-const HANDLERS = { help: cmdHelp, status: cmdStatus, check: cmdCheck, log: cmdLog, update: cmdUpdate, now: cmdNow, list: cmdList, reset: cmdReset }
+const HANDLERS = { help: cmdHelp, status: cmdStatus, log: cmdLog, update: cmdUpdate, list: cmdList, reset: cmdReset }
 
 // Old alerts still carry a "Stop watching" button: answer the click (so the spinner ends) and remove the button
 async function retireStopButton(cb, chatId) {
@@ -236,10 +219,10 @@ async function registerCommands(state) {
 
 /**
  * Reads and handles pending Telegram updates.
- * @returns {{ changed: boolean, forceCheck: boolean }} changed = state needs saving; forceCheck = /check was sent
+ * @returns {{ changed: boolean }} changed = state needs saving
  */
 export async function processTelegramUpdates(watchlist, state) {
-  const result = { changed: false, forceCheck: false }
+  const result = { changed: false }
   if (!process.env.TELEGRAM_BOT_TOKEN) return result
   if (await registerCommands(state)) result.changed = true
 

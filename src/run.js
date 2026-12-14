@@ -1,7 +1,6 @@
 import { isActive, loadWatchlist, watcherIdOf } from './config.js'
 import { loadState, saveState, commitStateIfChanged } from './state.js'
 import { processTelegramUpdates } from './commands.js'
-import { sendTelegram, sentCount } from './telegram.js'
 import { markError, markHealthy } from './errors.js'
 import { notifyAllExpired, sendHeartbeat } from './notifications.js'
 import { triggerDisableWorkflow } from './workflow.js'
@@ -21,7 +20,7 @@ export async function checkForNewDates() {
   let stateChanged = false
 
   // Telegram commands first (answered once per run, before the check)
-  let cmd = { changed: false, forceCheck: false }
+  let cmd = { changed: false }
   try {
     cmd = await processTelegramUpdates(watchlist, state)
     if (cmd.changed) stateChanged = true
@@ -29,7 +28,6 @@ export async function checkForNewDates() {
     console.error(`❌ Telegram update check failed: ${err.message}`)
   }
 
-  const sentBefore = sentCount
 
   const activeWatchers = watchlist.filter((item) => isActive(item, state))
 
@@ -86,10 +84,6 @@ export async function checkForNewDates() {
     }
 
     await sleep(1500)
-  }
-
-  if (cmd.forceCheck && sentCount === sentBefore) {
-    await sendTelegram('✅ Check done · nothing new. /now shows all live shows.')
   }
 
   if (stateChanged) {

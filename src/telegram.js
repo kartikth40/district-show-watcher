@@ -1,8 +1,5 @@
 import { fetchWithRetry } from './http.js'
 
-// Messages and photos sent in this run (lets /check report "nothing new" when no alert went out)
-export let sentCount = 0
-
 export async function sendTelegram(message, extra = {}) {
   const url = `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`
 
@@ -21,7 +18,6 @@ export async function sendTelegram(message, extra = {}) {
     return
   }
 
-  sentCount++
   console.log('   📨 Telegram notification sent')
 }
 
@@ -42,7 +38,6 @@ export async function sendTelegramPhoto(png, caption = '', extra = {}) {
     return false
   }
 
-  sentCount++
   console.log('   🖼️ Telegram timeline image sent')
   return true
 }
@@ -72,7 +67,6 @@ export async function sendTelegramPhotos(pngs, caption = '', extra = {}) {
       ok = false
       continue
     }
-    sentCount++
     console.log(`   🖼️ Telegram album sent (${batch.length} images)`)
   }
   return ok

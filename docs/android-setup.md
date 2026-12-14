@@ -114,10 +114,7 @@ macro by hand right after sending the command (in MacroDroid: open the macro →
 
 | Command | What it does |
 |---|---|
-| `/now` | Fetches live shows right now and sends the calendar image(s): all shows, 3 days per image |
-| `/now 18` | Same, for the 18th only |
-| `/list`, `/list 18` | The same live shows as a text listing (split into several messages when long) |
-| `/check` | Makes the next run reply "nothing new" when its check finds nothing (normally it stays silent) |
+| `/list`, `/list 18` | Live shows right now as a text listing, all days or one day (split into several messages when long) |
 | `/status` | Watchers, last run, code version |
 | `/log`, `/log 50` | Last lines of `logs/watcher.log` |
 | `/reset` | Explains what it clears. `/reset confirm` clears saved state for all watchers; this run then alerts on every current show again, like a first run |
