@@ -7,5 +7,16 @@
     "seatAlerts": "off",
     "enabled": true,
     "expiresAt": "2026-12-31"
+  },
+  {
+    "type": "movie",
+    "id": "doomsday-gurgaon-english",
+    "url": "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-gurgaon-MV176735?frmtid=Mm5dpqTqJz",
+    "pinnedCinemas": [
+      "PVR Priya",
+      "Miraj Maximum"
+    ],
+    "enabled": true,
+    "expiresAt": "2026-12-31"
   }
 ]

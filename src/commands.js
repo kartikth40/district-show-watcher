@@ -10,7 +10,8 @@ import { telegramApi, sendTelegram } from './telegram.js'
 import { watcherIdOf } from './config.js'
 import { escHtml, isExpired } from './util.js'
 import { fetchCinemaData } from './district/cinema.js'
-import { fetchMoviePage } from './district/movie.js'
+import { fetchMovieDates } from './district/movie.js'
+import { loadDays, movieDaysText, movieSubtitle } from './watchers/movie.js'
 import { filterShows } from './watchers/cinema.js'
 import { formatDate } from './format.js'
 import { STATE_FILE } from './state.js'
@@ -168,9 +169,16 @@ async function forEachLive({ watchlist, arg, cmd }, show) {
     const id = watcherIdOf(item)
 
     if (item.type === 'movie') {
-      const m = await fetchMoviePage(item.url, item.location)
-      const dates = m.showDates.slice(0, 6).map(formatDate).join(', ')
-      await reply(m.showDates.length ? `🎬 <b>${escHtml(m.movieName)}</b>: booking open\n📅 ${escHtml(dates)}\n<a href="${escHtml(item.url)}">Open</a>` : `🎬 <b>${escHtml(m.movieName)}</b>: booking not open yet`)
+      // Movie watchers: per-date summary (totals, pinned and nearest cinemas with their show times)
+      const page = await fetchMovieDates(item.url, item.location)
+      let dates = page.showDates
+      if (day !== null) dates = dates.filter((d) => Number(d.slice(8, 10)) === day)
+      if (dates.length === 0) {
+        await reply(page.showDates.length ? `📭 <b>${escHtml(page.movieName)}</b>: no shows on the ${day}th.` : `🎬 <b>${escHtml(page.movieName)}</b>: booking not open yet.`)
+        continue
+      }
+      const days = await loadDays(item, dates)
+      for (const text of movieDaysText(item, page.movieName, movieSubtitle(page), days, `📋 <b>Live shows</b> · ${dates.length} date${dates.length === 1 ? '' : 's'}`)) await reply(text)
       continue
     }
 

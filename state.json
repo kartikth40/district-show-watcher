@@ -2,21 +2,22 @@
   "_reference": {
     "about": "Reference only. The app ignores this block but keeps it when saving. Watcher ids below must match the \"id\" of an entry in watchlist.json. Delete this block any time.",
     "watchlist.json (per watcher, you edit these)": {
-      "type": "\"cinema\" (default) = watch a cinema page for new dates / shows. \"movie\" = notify once when booking opens on a movie page",
+      "type": "\"cinema\" (default) = watch one cinema page for new shows of a movie. \"movie\" = watch a movie page across a city (e.g. .../avengers-doomsday-movie-tickets-in-gurgaon-MV176735?frmtid=...) and alert when new show dates open",
       "id": "Unique name for the watcher. Optional, derived from the URL if omitted. Used as the key in this file",
-      "url": "district.in cinema page (type cinema) or movie page (type movie)",
+      "url": "district.in cinema page (type cinema) or movie page (type movie). For movie pages the city is in the URL and frmtid picks the language/format",
       "movieFilter": "cinema only. Movie name to watch, fuzzy matched (typos ok). Omit to watch every movie at the cinema",
       "formatFilter": "cinema only. Screen format to keep, e.g. \"IMAX\", \"4DX\", \"3D\". Case-insensitive contains-match. Omit for all formats",
       "seatAlerts": "cinema + movieFilter only. Alert when a show's fill status gets worse. \"off\" (default) | \"yellow\" (alert at filling fast and almost full) | \"red\" (alert only at almost full)",
       "timelineImage": "cinema + movieFilter only. true (default) sends a day-timeline image after each show alert. false = text only",
       "errorAlertAfter": "Number of failed runs in a row before an error alert is sent. Default 3. Sent once, then a \"recovered\" message when it works again",
-      "location": "movie type only. { lat, lon, title, subtitle, cityId, cityName, pCityKey, pCityName } used to scope nearby cinemas",
+      "pinnedCinemas": "movie only. Cinema names always shown in the new-dates alert (all words must match, e.g. \"Miraj Maximum\"), even when far or not showing; the 5 nearest are added after them",
+      "location": "movie only, optional. { lat, lon, ... } so distances are from you; without it district.in uses its default point for the city",
       "enabled": "true | false. false = ignore this watcher",
       "expiresAt": "Date like \"2026-12-31\". Watcher is skipped after this. When every watcher is expired or stopped, the cron is disabled if ALLOW_AUTO_DISABLE is true"
     },
     "state (per watcher id, written by the app)": {
       "lastMaxDate": "Latest bookable date seen. A later date triggers a \"new dates\" alert",
-      "dates": "All bookable dates seen at last change",
+      "dates": "All bookable dates seen at last change. Movie watchers: open dates seen last run; a date not in this list triggers a \"New dates open\" alert",
       "movieNotified": "true after the first \"movie is now listed\" alert",
       "shows": "Known shows keyed by session id: { date, time, lang, status }. status is G (green), Y (filling fast) or R (almost full). A session id not listed here triggers a \"New shows\" alert",
       "stopped": "true after /stop <id> in Telegram (or an old Stop button). The watcher is skipped. /start <id> resumes it",
@@ -24,7 +25,7 @@
       "consecutiveErrors": "Failed runs in a row. Removed on the next successful run",
       "errorNotified": "true once the error alert was sent. Removed on recovery",
       "lastError": "Message of the last failure. Removed on recovery",
-      "bookingNotified": "movie type only. true once the booking-open alert was sent"
+      "bookingNotified": "old movie-mode flag; replaced by dates and removed on the next run"
     },
     "_meta": {
       "lastHeartbeatDate": "Day the last heartbeat was sent (only when HEARTBEAT_ENABLED is true)",

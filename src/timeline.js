@@ -11,16 +11,16 @@ import { fileURLToPath } from 'url'
 import { escHtml } from './util.js'
 import { seatCategories } from './format.js'
 
-const DISPLAY = 'Plus Jakarta Sans' // title, weekday, date, show times
-const BODY = 'Inter' // everything else
+export const DISPLAY = 'Plus Jakarta Sans' // title, weekday, date, show times
+export const BODY = 'Inter' // everything else
 // fontFiles, not fontBuffers: with buffers resvg-js takes ~260 ms per instance (vs ~2 ms), which made measuring slow
 const FONT_FILES = ['PlusJakartaSans-Bold.ttf', 'Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-Bold.ttf'].map((f) =>
   fileURLToPath(new URL(`../assets/fonts/${f}`, import.meta.url))
 )
-const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: BODY }
+export const FONT_OPTS = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: BODY }
 
 // ---------- Layout (SVG units) ----------
-const OUT_MAX = 2560 // longest PNG side: Telegram resizes photos to at most 2560 px, so this is the most detail it keeps
+export const OUT_MAX = 2560 // longest PNG side: Telegram resizes photos to at most 2560 px, so this is the most detail it keeps
 const MARGIN = 16
 const HEADER_H = 74 // title + cinema
 const MAX_COLS = 5 // columns (day + language/format) per image
@@ -52,7 +52,7 @@ const FOOT_SIZE = 10
 const PILL_SIZE = 9
 
 // ---------- Palette ----------
-const C = {
+export const C = {
   bgTop: '#0c0f14',
   bgBottom: '#11151c',
   panel: '#131820',
@@ -71,12 +71,12 @@ const C = {
   accent: '#a78bfa',
   chip: '#1c2230',
 }
-const STATUS = {
+export const STATUS = {
   G: { color: '#34d399', label: 'Available' },
   Y: { color: '#fbbf24', label: 'Filling fast' },
   R: { color: '#f87171', label: 'Almost full' },
 }
-const statusOf = (code) => STATUS[code] || STATUS.G
+export const statusOf = (code) => STATUS[code] || STATUS.G
 
 // ---------- Helpers ----------
 function startMinutes(s) {
@@ -96,7 +96,7 @@ function hourLabel(minutes) {
   return `${h % 12 === 0 ? 12 : h % 12} ${h >= 12 ? 'PM' : 'AM'}`
 }
 
-function dateParts(dateStr) {
+export function dateParts(dateStr) {
   const d = new Date(dateStr)
   const opt = (o) => d.toLocaleDateString('en-IN', { timeZone: 'UTC', ...o }) // dateStr is a plain YYYY-MM-DD
   return { day: opt({ day: 'numeric' }), month: opt({ month: 'short' }).toUpperCase(), weekday: opt({ weekday: 'long' }) }
@@ -104,7 +104,7 @@ function dateParts(dateStr) {
 
 // Real rendered text width (units) with the bundled fonts, cached per string. `weight` is true (700) or a number.
 const widthCache = new Map()
-function textW(text, size, weight = 400, family = BODY) {
+export function textW(text, size, weight = 400, family = BODY) {
   const norm = String(text)
   const wt = weight === true ? 700 : weight || 400
   const key = `${family}|${size}|${wt}|${norm}`
