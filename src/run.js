@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process'
 import { isActive, loadWatchlist, watcherIdOf } from './config.js'
 import { loadState, saveState, commitStateIfChanged } from './state.js'
 import { processTelegramUpdates } from './commands.js'
@@ -28,6 +29,20 @@ export async function checkForNewDates() {
     console.error(`❌ Telegram update check failed: ${err.message}`)
   }
 
+
+  // /update pulled new code: this process still runs the old code and watchlist, so save state and run the
+  // check in a fresh process instead (it sees no pending commands, so it won't restart again)
+  if (cmd.updated) {
+    saveState(state)
+    commitStateIfChanged()
+    console.log('🔁 Code updated, restarting run with the new code')
+    try {
+      execFileSync(process.execPath, process.argv.slice(1), { stdio: 'inherit', timeout: 420000 })
+    } catch (err) {
+      console.error(`❌ Restarted run failed: ${err.message}`)
+    }
+    return
+  }
 
   const activeWatchers = watchlist.filter((item) => isActive(item, state))
 

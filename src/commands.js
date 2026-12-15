@@ -119,7 +119,7 @@ async function cmdLog({ arg }) {
   await reply(`<b>Last ${n} log lines</b>\n<pre>${escHtml(text)}</pre>`)
 }
 
-async function cmdUpdate() {
+async function cmdUpdate(ctx) {
   if (process.env.GITHUB_ACTIONS === 'true') return reply('GitHub Actions always runs the latest code; nothing to update.')
 
   const before = sh('git rev-parse --short HEAD')
@@ -132,6 +132,7 @@ async function cmdUpdate() {
   const files = sh(`git diff --name-only ${before} ${after}`).split('\n').filter(Boolean)
   const log = sh(`git log --format="• %s" ${before}..${after}`).split('\n').slice(0, 10)
   const steps = []
+  ctx.result.updated = true // run.js restarts the run so the check uses the new code and watchlist
 
   if (files.some((f) => f === 'package.json' || f === 'package-lock.json')) {
     sh('npm ci --no-audit --no-fund', 480000)
@@ -148,7 +149,7 @@ async function cmdUpdate() {
   await reply(
     `✅ Updated <code>${before}</code> → <code>${after}</code>\n${log.map(escHtml).join('\n')}` +
       (steps.length ? `\n\n${steps.join(', ')}` : '') +
-      '\nNew code is used from the next run.'
+      '\nRestarting this run with the new code…'
   )
 }
 
